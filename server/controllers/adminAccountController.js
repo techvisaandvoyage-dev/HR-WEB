@@ -127,12 +127,12 @@ const updateAccountStatus = async (req, res) => {
     const user = await Model.findOne({ _id: id, ...roleFilter }).select('name fullName email mobile account');
     if (!user) return res.status(404).json({ success: false, message: 'Account not found for this role.' });
 
-    if (String(req.admin?.id || '') === String(user._id)
-      || (req.admin?.email && req.admin.email.toLowerCase() === user.email.toLowerCase())) {
-      return res.status(403).json({ success: false, message: 'Administrators cannot block or unblock their own account.' });
-    }
-
     const eventType = req.path.endsWith('/block') && !req.path.endsWith('/unblock') ? 'MANUAL_BLOCK' : 'UNBLOCK';
+    const isSelfTarget = String(req.admin?.id || '') === String(user._id)
+      || (req.admin?.email && req.admin.email.toLowerCase() === user.email.toLowerCase());
+    if (eventType === 'MANUAL_BLOCK' && isSelfTarget) {
+      return res.status(403).json({ success: false, message: 'Administrators cannot block their own account.' });
+    }
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
     if (eventType === 'MANUAL_BLOCK' && !reason) {
       return res.status(400).json({ success: false, message: 'A reason is required to block an account.' });

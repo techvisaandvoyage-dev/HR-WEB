@@ -77,6 +77,10 @@ const siteSettingsSchema = new mongoose.Schema({
       type: String,
       default: 'sahijob.com - Find Your Dream Job in India | Top Recruitment Portal'
     },
+    tabTitle: {
+      type: String,
+      default: ''
+    },
     titleTemplate: {
       type: String,
       default: '%title% | SahiJob'

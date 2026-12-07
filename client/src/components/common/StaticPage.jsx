@@ -7,11 +7,27 @@ import 'react-quill-new/dist/quill.snow.css';
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 
+const normalizeReadableHtml = (html = '') =>
+  html
+    .split(/(<[^>]+>)/g)
+    .map((part) => (part.startsWith('<') ? part : part.replace(/&nbsp;|\u00A0/gi, ' ')))
+    .join('');
+
 const StaticPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [page, setPage] = useState(null);
   const [status, setStatus] = useState('loading');
+
+  const normalizedPath = location.pathname.toLowerCase().replace(/\/$/, '');
+  const normalizedPageSlug = (page?.slug || '').toLowerCase().replace(/\/$/, '');
+  const isAboutOrCareers =
+    normalizedPath === '/page/about-us' ||
+    normalizedPath === '/page/careers' ||
+    normalizedPageSlug === '/page/about-us' ||
+    normalizedPageSlug === '/page/careers' ||
+    normalizedPageSlug === 'about-us' ||
+    normalizedPageSlug === 'careers';
 
   const handleBack = () => {
     if (window.history.state && window.history.state.idx > 0) {
@@ -128,8 +144,12 @@ const StaticPage = () => {
             </h1>
             <div className="ql-snow">
               <div 
-                className="ql-editor static-page-content !p-0 !min-h-0 text-gray-800 leading-relaxed font-sans" 
-                dangerouslySetInnerHTML={{ __html: page.content || '<p>No content available for this page yet.</p>' }} 
+                className={`ql-editor static-page-content ${isAboutOrCareers ? 'static-page-editorial' : ''} !p-0 !min-h-0 text-gray-800 leading-relaxed font-sans`}
+                dangerouslySetInnerHTML={{
+                  __html: isAboutOrCareers
+                    ? normalizeReadableHtml(page.content || '<p>No content available for this page yet.</p>')
+                    : (page.content || '<p>No content available for this page yet.</p>')
+                }} 
               />
             </div>
           </article>
@@ -255,6 +275,47 @@ const StaticPage = () => {
         }
         .static-page-content .ql-size-huge {
           font-size: 2em !important;
+        }
+        /* Consistent, readable paragraph styling for About Us and Careers only */
+        .static-page-content.static-page-editorial {
+          font-size: 16px;
+          line-height: 1.75;
+          color: #374151;
+          word-break: normal;
+          overflow-wrap: break-word;
+          hyphens: none;
+          -webkit-hyphens: none;
+        }
+        .static-page-content.static-page-editorial p,
+        .static-page-content.static-page-editorial li,
+        .static-page-content.static-page-editorial span {
+          word-break: normal !important;
+          overflow-wrap: break-word !important;
+          hyphens: none !important;
+          -webkit-hyphens: none !important;
+        }
+        .static-page-content.static-page-editorial p {
+          font-size: 16px;
+          line-height: 1.75;
+          margin-top: 0;
+          margin-bottom: 1rem;
+          text-align: left;
+        }
+        .static-page-content.static-page-editorial p:last-child {
+          margin-bottom: 0;
+        }
+        .static-page-content.static-page-editorial p:empty {
+          display: none;
+        }
+        @media (min-width: 768px) {
+          .static-page-content.static-page-editorial p {
+            text-align: justify;
+            text-justify: inter-word;
+          }
+        }
+        .static-page-content.static-page-editorial a {
+          overflow-wrap: anywhere !important;
+          word-break: break-word !important;
         }
       `}</style>
 

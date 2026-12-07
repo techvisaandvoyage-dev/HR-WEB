@@ -44,11 +44,14 @@ export default function SjGuestHero({
     }
   };
 
-  const titlePrefix = heroConfig?.titlePrefix || 'Find Your';
-  const titleHighlight = heroConfig?.titleHighlight || 'Dream Job';
-  const subtitle =
-    heroConfig?.subtitle ||
-    'Discover opportunities that align with your passion and expertise.';
+  const isHeroLoaded = Boolean(heroConfig);
+  const titlePrefix = isHeroLoaded ? (heroConfig.titlePrefix ?? '') : 'SahiJob';
+  const titleHighlight = isHeroLoaded ? (heroConfig.titleHighlight ?? '') : '';
+  const trimmedPrefix = titlePrefix.trim();
+  const trimmedHighlight = titleHighlight.trim();
+  const subtitle = isHeroLoaded
+    ? (heroConfig.subtitle ?? '')
+    : 'Connecting talent and opportunity.';
 
   const jobPlaceholder =
     searchBarConfig?.jobPlaceholder || 'Job title, keyword, or company…';
@@ -80,7 +83,9 @@ export default function SjGuestHero({
   return (
     <section className="sj-hero">
       <h1>
-        {titlePrefix} <em>{titleHighlight}</em>
+        {trimmedPrefix}
+        {trimmedPrefix && trimmedHighlight ? ' ' : null}
+        {trimmedHighlight ? <em>{trimmedHighlight}</em> : null}
       </h1>
       <p>{subtitle}</p>
 

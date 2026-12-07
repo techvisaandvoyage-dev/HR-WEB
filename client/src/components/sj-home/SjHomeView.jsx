@@ -117,7 +117,15 @@ export default function SjHomeView({
   const navigate = useNavigate();
 
   // ---------------- State: Dynamic Homepage CMS ----------------
-  const [homepageConfig, setHomepageConfig] = useState(propHomepageConfig || null);
+  const [homepageConfig, setHomepageConfig] = useState(() => {
+    if (propHomepageConfig) return propHomepageConfig;
+    try {
+      const raw = localStorage.getItem('sahijob_homepage_cache');
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  });
 
   useEffect(() => {
     if (propHomepageConfig) {
@@ -129,6 +137,9 @@ export default function SjHomeView({
         .then((json) => {
           if (json?.success && json?.data) {
             setHomepageConfig(json.data);
+            try {
+              localStorage.setItem('sahijob_homepage_cache', JSON.stringify(json.data));
+            } catch (_) {}
           }
         })
         .catch(() => {});

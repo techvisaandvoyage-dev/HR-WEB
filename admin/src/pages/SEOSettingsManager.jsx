@@ -21,6 +21,7 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 const DEFAULT_SEO = {
   siteName: 'SahiJob',
+  tabTitle: '',
   metaTitle: 'sahijob.com - Find Your Dream Job in India | Top Recruitment Portal',
   metaDescription: 'Search and apply for top jobs in IT, Sales, Marketing, and Engineering across India on sahijob.com. Connect with verified employers and get hired.',
   canonicalUrl: 'https://sahijob.com',
@@ -85,6 +86,7 @@ export default function SEOSettingsManager() {
         const fetched = data.data.seo;
         setSeo({
           siteName: fetched.siteName || DEFAULT_SEO.siteName,
+          tabTitle: fetched.tabTitle || '',
           metaTitle: fetched.metaTitle || DEFAULT_SEO.metaTitle,
           metaDescription: fetched.metaDescription || DEFAULT_SEO.metaDescription,
           canonicalUrl: fetched.canonicalUrl || DEFAULT_SEO.canonicalUrl,
@@ -474,6 +476,22 @@ export default function SEOSettingsManager() {
               value={seo.canonicalUrl}
               onChange={(e) => setSeo({ ...seo, canonicalUrl: e.target.value })}
               placeholder="https://sahijob.com"
+              className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:border-[#29953f] focus:bg-white outline-none font-medium"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-bold text-gray-700">Browser Tab Title (Optional)</label>
+              <span className="text-[11px] font-medium text-gray-400">
+                Leave blank to use Google Search Title
+              </span>
+            </div>
+            <input
+              type="text"
+              value={seo.tabTitle || ''}
+              onChange={(e) => setSeo({ ...seo, tabTitle: e.target.value })}
+              placeholder="e.g. SahiJob - Recruitment Portal"
               className="w-full px-4 py-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl focus:border-[#29953f] focus:bg-white outline-none font-medium"
             />
           </div>

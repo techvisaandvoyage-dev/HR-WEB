@@ -98,7 +98,14 @@ function App() {
     };
   }, []);
 
-  const [homepageConfig, setHomepageConfig] = useState(null);
+  const [homepageConfig, setHomepageConfig] = useState(() => {
+    try {
+      const raw = localStorage.getItem('sahijob_homepage_cache');
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  });
   const [visibleJobsCount, setVisibleJobsCount] = useState(6);
 
   useEffect(() => {
@@ -123,6 +130,9 @@ function App() {
         const json = await res.json();
         if (json.success && json.data) {
           setHomepageConfig(json.data);
+          try {
+            localStorage.setItem('sahijob_homepage_cache', JSON.stringify(json.data));
+          } catch (_) {}
           if (json.data.typography) {
             try {
               localStorage.setItem('sahijob_typography_cache', JSON.stringify(json.data.typography));
@@ -530,7 +540,14 @@ function App() {
   }, [location.search]);
 
   // Load public SEO config and init GA4
-  const [seoConfig, setSeoConfig] = useState(null);
+  const [seoConfig, setSeoConfig] = useState(() => {
+    try {
+      const raw = localStorage.getItem('sahijob_seo_cache');
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  });
   useEffect(() => {
     const fetchSeo = async () => {
       try {
@@ -538,6 +555,9 @@ function App() {
         const json = await res.json();
         if (json.success && json.data) {
           setSeoConfig(json.data);
+          try {
+            localStorage.setItem('sahijob_seo_cache', JSON.stringify(json.data));
+          } catch (_) {}
           if (json.data.favicon) {
             localStorage.setItem('sahijob_favicon_cache', json.data.favicon);
           }
@@ -635,15 +655,21 @@ function App() {
     return matchTitle && matchLocation;
   });
 
+  const searchParams = new URLSearchParams(location.search);
+  const isHomeQueryVariant = location.pathname === '/' && (searchParams.has('auth') || searchParams.has('search'));
+  const shouldNoindex = isHomeQueryVariant || seoConfig?.allowIndexing === false;
+
   if (blockedAccount) return <BlockedAccountPage reason={blockedAccount.reason} />;
 
   return (
     <>
       {/* Dynamic SEO & Google Sitelinks Structured Data */}
       <SEOHead
-        title={seoConfig?.metaTitle || 'sahijob.com - Find Your Dream Job in India | Top Recruitment Portal'}
+        title={seoConfig?.tabTitle || seoConfig?.metaTitle || 'SahiJob'}
+        ogTitle={seoConfig?.ogTitle || seoConfig?.metaTitle || 'SahiJob'}
         description={seoConfig?.metaDescription || 'Search and apply for top jobs in IT, Sales, Marketing, and Engineering across India on sahijob.com. Connect with verified employers and get hired.'}
-        canonicalUrl={seoConfig?.canonicalUrl ? `${seoConfig.canonicalUrl}${location.pathname}` : ''}
+        canonicalUrl={seoConfig?.canonicalUrl ? `${seoConfig.canonicalUrl.replace(/\/+$/, '')}${location.pathname}` : ''}
+        noindex={shouldNoindex}
         favicon={seoConfig?.favicon || '/favicon.png'}
         googleSiteVerification={seoConfig?.googleSiteVerification}
         schema={[
@@ -794,13 +820,18 @@ function App() {
         <div className="w-full max-w-4xl relative z-30 flex flex-col items-center text-center space-y-12 min-h-[45vh] justify-center mb-6 mt-8">
           <div className="space-y-4 px-4">
             <h1 className="text-4xl md:text-7xl font-heading font-black tracking-tight text-palette-900 leading-tight">
-              <span>{homepageConfig?.hero?.titlePrefix || 'Find Your'} </span>
-              <span className="hero-highlight font-secondary text-transparent bg-clip-text bg-gradient-to-r from-palette-400 to-palette-900">
-                {homepageConfig?.hero?.titleHighlight || 'Dream Job'}
-              </span>
+              <span>{(homepageConfig?.hero ? (homepageConfig.hero.titlePrefix ?? '') : 'SahiJob').trim()}</span>
+              {homepageConfig?.hero?.titleHighlight?.trim() ? (
+                <>
+                  {homepageConfig.hero.titlePrefix?.trim() ? ' ' : null}
+                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-palette-400 to-palette-900">
+                    {homepageConfig.hero.titleHighlight.trim()}
+                  </span>
+                </>
+              ) : null}
             </h1>
             <p className="text-lg md:text-xl text-palette-900/70 font-medium max-w-2xl mx-auto">
-              {homepageConfig?.hero?.subtitle || 'Discover opportunities that align with your passion and expertise.'}
+              {homepageConfig?.hero ? (homepageConfig.hero.subtitle ?? '') : 'Connecting talent and opportunity.'}
             </p>
           </div>
 

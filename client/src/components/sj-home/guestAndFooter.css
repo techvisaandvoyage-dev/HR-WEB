@@ -54,10 +54,17 @@
 
 .sj-hero h1 em {
   font-style: normal;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
   color: var(--sj-ink);
   background: linear-gradient(transparent 55%, #a7f3d0 55%);
-  padding: 0 6px;
-  border-radius: 4px;
+  padding: 0;
+  border-radius: 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .sj-hero > p,

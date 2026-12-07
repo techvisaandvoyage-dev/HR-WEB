@@ -11,7 +11,7 @@ import ThemeMasterColorsEditor from './components/ThemeMasterColorsEditor';
  * Main orchestrator for Homepage CMS with 2-tier sub-navigation sidebar,
  * managing Logo, Typography & Fonts, Hero, Search Bar, and Job Cards configurations.
  */
-const VALID_SECTIONS = ['logo', 'themeTokens', 'hero', 'search', 'jobCards']; // 'typography' temporarily hidden
+const VALID_SECTIONS = ['logo', 'hero', 'search', 'jobCards']; // 'themeTokens' & 'typography' hidden
 
 const HomepageCMS = () => {
   const [activeSection, setActiveSectionState] = useState(() => {
@@ -178,6 +178,7 @@ const HomepageCMS = () => {
         </svg>
       )
     },
+    /* Theme Colors tab hidden
     {
       id: 'themeTokens',
       label: 'Theme Colors',
@@ -187,6 +188,7 @@ const HomepageCMS = () => {
         </svg>
       )
     },
+    */
     /* Typography & Fonts temporarily hidden - do not remove code
     {
       id: 'typography',
@@ -327,6 +329,7 @@ const HomepageCMS = () => {
             />
           )}
 
+          {/* Theme Colors editor hidden
           {activeSection === 'themeTokens' && (
             <ThemeMasterColorsEditor
               data={cmsData}
@@ -335,6 +338,7 @@ const HomepageCMS = () => {
               isSaving={isSaving}
             />
           )}
+          */}
 
           {/* Typography & Fonts editor temporarily hidden - do not delete code
           {activeSection === 'typography' && (

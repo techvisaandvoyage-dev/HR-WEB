@@ -96,13 +96,34 @@
             var fav = document.getElementById('site-favicon');
             if (fav) fav.href = cachedFavicon;
           }
+          var rawSeo = localStorage.getItem('sahijob_seo_cache');
+          if (rawSeo) {
+            var cachedSeo = JSON.parse(rawSeo);
+            var cachedTitle = cachedSeo && (cachedSeo.tabTitle || cachedSeo.metaTitle);
+            if (cachedTitle) {
+              document.title = cachedTitle;
+            }
+          }
         } catch (e) {}
       })();
     </script>
-    <title>sahijob.com - Find Your Dream Job in India | Top Recruitment Portal</title>
+    <title>SahiJob</title>
   </head>
   <body>
-    <div id="root"></div> 
+    <div id="root">
+      <main style="max-width:900px;margin:0 auto;padding:64px 24px;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;text-align:center;color:#0f172a;">
+        <h1 style="font-size:40px;font-weight:800;margin:0 0 16px;">SahiJob</h1>
+        <p style="font-size:18px;color:#475569;margin:0 0 24px;line-height:1.6;">
+          Connecting talent and opportunity across India. Explore verified job openings and connect with employers on SahiJob.
+        </p>
+        <nav aria-label="Primary" style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap;font-size:15px;">
+          <a href="/page/about-us" style="color:#059669;">About Us</a>
+          <a href="/page/careers" style="color:#059669;">Careers</a>
+          <a href="/page/contact-us" style="color:#059669;">Contact Us</a>
+          <a href="/page/help-center" style="color:#059669;">Help Center</a>
+        </nav>
+      </main>
+    </div> 
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

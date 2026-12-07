@@ -114,3 +114,61 @@ test('unblock still reports the account update when audit logging fails', async 
   assert.equal(response.body.data.account.status, 'active');
   assert.match(response.body.warning, /security event could not be recorded/i);
 });
+
+test('admin can unblock their own account', async () => {
+  failSecurityEventWrite = false;
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    }
+  };
+
+  await updateAccountStatus({
+    params: { role: 'candidate', id: userId },
+    method: 'PATCH',
+    path: `/users/candidate/${userId}/unblock`,
+    originalUrl: `/api/admin/users/candidate/${userId}/unblock`,
+    ip: '127.0.0.1',
+    admin: { id: 'admin', email: blockedUser.email }
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.success, true);
+  assert.equal(response.body.data.account.status, 'active');
+  assert.equal(securityEvents.at(-1).type, 'UNBLOCK');
+});
+
+test('admin still cannot block their own account', async () => {
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    }
+  };
+
+  await updateAccountStatus({
+    params: { role: 'candidate', id: userId },
+    method: 'PATCH',
+    path: `/users/candidate/${userId}/block`,
+    originalUrl: `/api/admin/users/candidate/${userId}/block`,
+    body: { reason: 'Self block test' },
+    ip: '127.0.0.1',
+    admin: { id: 'admin', email: blockedUser.email }
+  }, response);
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.body.success, false);
+});
