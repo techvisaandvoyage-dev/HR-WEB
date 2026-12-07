@@ -1,0 +1,11 @@
+User-agent: *
+Disallow: /admin
+Disallow: /admin/*
+Disallow: /api
+Disallow: /api/*
+Disallow: /employer/dashboard
+Disallow: /employee/profile
+Disallow: /my-jobs
+Allow: /
+
+Sitemap: https://sahijob.com/sitemap.xml
