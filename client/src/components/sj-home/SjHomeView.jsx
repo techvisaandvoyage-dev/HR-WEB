@@ -115,6 +115,7 @@ export default function SjHomeView({
   onSignOut,
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
 
   // ---------------- State: Dynamic Homepage CMS ----------------
   const [homepageConfig, setHomepageConfig] = useState(() => {
@@ -484,15 +485,51 @@ export default function SjHomeView({
   const hasPreviousJob = currentJobIndex > 0;
   const hasNextJob = currentJobIndex >= 0 && currentJobIndex < filteredJobs.length - 1;
 
+  const updateJobQueryParam = useCallback((jobId, replace = false) => {
+    const params = new URLSearchParams(location.search);
+    if (jobId) {
+      params.set('job', String(jobId));
+    } else {
+      params.delete('job');
+    }
+    const nextSearch = params.toString();
+    navigate(
+      { pathname: location.pathname, search: nextSearch ? `?${nextSearch}` : '' },
+      { replace }
+    );
+  }, [location.pathname, location.search, navigate]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const jobIdFromUrl = params.get('job');
+    if (!jobIdFromUrl) {
+      if (isDrawerOpen) setIsDrawerOpen(false);
+      return;
+    }
+    if (!isLoggedIn || !Array.isArray(jobs) || jobs.length === 0) return;
+
+    const matchedJob = jobs.find(
+      (j) => String(j._id || j.id || '') === String(jobIdFromUrl)
+    );
+    if (matchedJob) {
+      setSelectedDrawerJob(matchedJob);
+      setIsDrawerOpen(true);
+    }
+  }, [location.search, jobs, isLoggedIn]);
+
   const handlePreviousJob = () => {
     if (hasPreviousJob) {
-      setSelectedDrawerJob(filteredJobs[currentJobIndex - 1]);
+      const prevJob = filteredJobs[currentJobIndex - 1];
+      setSelectedDrawerJob(prevJob);
+      updateJobQueryParam(prevJob._id || prevJob.id, true);
     }
   };
 
   const handleNextJob = () => {
     if (hasNextJob) {
-      setSelectedDrawerJob(filteredJobs[currentJobIndex + 1]);
+      const nextJob = filteredJobs[currentJobIndex + 1];
+      setSelectedDrawerJob(nextJob);
+      updateJobQueryParam(nextJob._id || nextJob.id, true);
     }
   };
 
@@ -503,10 +540,12 @@ export default function SjHomeView({
     }
     setSelectedDrawerJob(job);
     setIsDrawerOpen(true);
+    updateJobQueryParam(job._id || job.id, false);
   };
 
   const handleCloseDrawer = () => {
     setIsDrawerOpen(false);
+    updateJobQueryParam(null, false);
   };
 
   // ---------------- Global Keyboard Listeners ----------------
@@ -533,7 +572,7 @@ export default function SjHomeView({
           return;
         }
         if (isDrawerOpen) {
-          setIsDrawerOpen(false);
+          handleCloseDrawer();
           return;
         }
       }
@@ -599,8 +638,6 @@ export default function SjHomeView({
     if (parts.length > 0) return parts.join(' ');
     return 'Search jobs here';
   }, [searchQuery, searchLocation]);
-
-  const location = useLocation();
 
   // Determine view mode:
   // Candidate feed is rendered when on the /employee route and authenticated as employee.

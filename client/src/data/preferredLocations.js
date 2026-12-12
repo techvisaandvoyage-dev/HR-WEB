@@ -159,16 +159,6 @@ export function getJobLocationBadges(job) {
   let detectedMode = directMode;
   const modeRegex = /(?:\(|\/|\•|\-|\b)(hybrid|remote|on-site|onsite|in person|in-person|wfh|work from home)(?:\)|\b)/i;
   
-  const locMatch = loc.match(modeRegex);
-  if (locMatch) {
-    if (!detectedMode) {
-      if (/hybrid/i.test(locMatch[1])) detectedMode = 'Hybrid';
-      else if (/remote|wfh|work from home/i.test(locMatch[1])) detectedMode = 'Remote';
-      else detectedMode = 'On-site';
-    }
-    loc = loc.replace(/\s*(?:\(|\/|\•|\-)?\s*(hybrid|remote|on-site|onsite|in person|in-person|wfh|work from home)\s*\)?/gi, '').trim();
-  }
-
   const workLocMatch = workLoc.match(modeRegex);
   if (workLocMatch) {
     if (!detectedMode) {
@@ -177,6 +167,16 @@ export function getJobLocationBadges(job) {
       else detectedMode = 'On-site';
     }
     workLoc = workLoc.replace(/\s*(?:\(|\/|\•|\-)?\s*(hybrid|remote|on-site|onsite|in person|in-person|wfh|work from home)\s*\)?/gi, '').trim();
+  }
+
+  const locMatch = loc.match(modeRegex);
+  if (locMatch) {
+    if (!detectedMode) {
+      if (/hybrid/i.test(locMatch[1])) detectedMode = 'Hybrid';
+      else if (/remote|wfh|work from home/i.test(locMatch[1])) detectedMode = 'Remote';
+      else detectedMode = 'On-site';
+    }
+    loc = loc.replace(/\s*(?:\(|\/|\•|\-)?\s*(hybrid|remote|on-site|onsite|in person|in-person|wfh|work from home)\s*\)?/gi, '').trim();
   }
 
   // If workLoc is now identical to loc or empty, clear it

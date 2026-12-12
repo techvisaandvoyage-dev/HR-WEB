@@ -11,7 +11,8 @@ const CustomDropdown = ({
   rounded = "rounded-xl",
   dropdownClassName = "",
   allowCustomValue = true,
-  disabled = false
+  disabled = false,
+  searchable = true
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -59,10 +60,10 @@ const CustomDropdown = ({
   }, [isOpen, searchTerm, onChange, safeOptions, value, allowCustomValue, disabled]);
 
   useEffect(() => {
-    if (isOpen && inputRef.current) {
+    if (isOpen && searchable && inputRef.current) {
       inputRef.current.focus();
     }
-  }, [isOpen]);
+  }, [isOpen, searchable]);
 
   const [openUpward, setOpenUpward] = useState(false);
 
@@ -148,6 +149,7 @@ const CustomDropdown = ({
       {isDropdownOpen && (
         <div className={`absolute z-50 min-w-full ${dropdownClassName || 'w-full'} ${openUpward ? 'bottom-full mb-2' : 'mt-1.5'} bg-white border border-gray-100 rounded-2xl shadow-xl flex flex-col overflow-hidden`}>
           {/* Search bar inside dropdown menu */}
+          {searchable && (
           <div className="p-2.5 border-b border-gray-100 bg-gray-50/60 sticky top-0 z-10">
             <div className="relative">
               <svg className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -181,6 +183,7 @@ const CustomDropdown = ({
               />
             </div>
           </div>
+          )}
 
           {/* Options List */}
           <div className="max-h-60 overflow-y-auto custom-scrollbar p-1.5 space-y-0.5">

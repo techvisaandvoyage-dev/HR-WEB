@@ -4,6 +4,7 @@ import './drawerAndSupport.css';
 import SjAvatar from './primitives/SjAvatar';
 import SjPill from './primitives/SjPill';
 import { formatSalary } from '../../utils/salaryUtils';
+import { getJobLocationBadges } from '../../data/preferredLocations';
 
 const sanitizeHtml = (html) => {
   if (!html) return '';
@@ -109,7 +110,8 @@ export default function SjJobDetailsContent({
   const location = job.location || job.employerId?.location || job.details?.workLocation || 'Remote';
   const openings = job.openings || job.details?.openings || job.n || 1;
   const employmentType = job.employmentType || job.details?.employmentType || job.type || 'Full-time';
-  const workplaceMode = job.workplaceMode || job.details?.workplaceMode || job.wp || 'On-site';
+  const { workplaceMode: badgeWorkplaceMode } = getJobLocationBadges(job);
+  const workplaceMode = badgeWorkplaceMode || job.wp || 'On-site';
   const experienceDisplay = job.details?.experience || job.experience || job.exp || '';
   const qualificationDisplay = job.details?.qualification || job.qualification || job.education || '';
 

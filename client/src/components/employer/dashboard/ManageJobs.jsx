@@ -146,6 +146,7 @@ const ManageJobs = ({ portalConfig, employerProfile, jobs = [], candidates = [],
             value={statusFilter}
             onChange={setStatusFilter}
             allowCustomValue={false}
+            searchable={false}
             className="w-full border-[#d0d5dd] rounded-[8px] py-2 px-3 bg-white font-medium text-[14px]"
             dropdownClassName="w-full"
           />
@@ -303,7 +304,9 @@ const ManageJobs = ({ portalConfig, employerProfile, jobs = [], candidates = [],
                         }
                       }}
                       allowCustomValue={false}
-                      className={`!px-2 !py-1 !h-[22px] rounded-full border text-[11px] font-bold !leading-none shadow-2xs ${
+                      searchable={false}
+                      dropdownClassName="min-w-[140px] w-max right-0 min-[1000px]:left-0 min-[1000px]:right-auto"
+                      className={`!px-2.5 !py-1 !min-h-[32px] !h-auto rounded-full border text-[12px] font-bold !leading-none shadow-2xs ${
                         isClosed
                           ? 'bg-gray-100 text-gray-600 border-gray-200'
                           : 'bg-emerald-50 text-emerald-700 border-emerald-200'
