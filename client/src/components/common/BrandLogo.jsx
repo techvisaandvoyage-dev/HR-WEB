@@ -4,6 +4,17 @@ import React, { useState, useEffect } from 'react';
 let globalLogoConfig = null;
 let fetchPromise = null;
 
+const getCachedLocalLogo = () => {
+  try {
+    const raw = localStorage.getItem('sahijob_homepage_cache');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.logo) return parsed.logo;
+    }
+  } catch (_) {}
+  return null;
+};
+
 export const getCachedLogoConfig = async () => {
   if (globalLogoConfig) return globalLogoConfig;
   if (!fetchPromise) {
@@ -34,7 +45,7 @@ export const getCachedLogoConfig = async () => {
  * Employee, Employer, and Public portals.
  */
 const BrandLogo = ({ className = '', defaultHeight = 36, onClick, customConfig }) => {
-  const [logo, setLogo] = useState(customConfig || globalLogoConfig || {
+  const [logo, setLogo] = useState(customConfig || globalLogoConfig || getCachedLocalLogo() || {
     type: 'text',
     text: 'sahijob',
     accentText: '.com',

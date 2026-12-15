@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect } from 'react';
 import { Routes, Route, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import EmployeeHomepage from './components/employee/EmployeeHomepage';
 import EmployeeProfile from './components/employee/EmployeeProfile';
@@ -53,8 +53,24 @@ function App() {
     document.addEventListener('mousedown', handleClickOutsideSearch);
     return () => document.removeEventListener('mousedown', handleClickOutsideSearch);
   }, []);
-  const [jobs, setJobs] = useState([]);
-  const [homepageJobs, setHomepageJobs] = useState([]);
+  const [jobs, setJobs] = useState(() => {
+    try {
+      const raw = localStorage.getItem('sahijob_jobs_cache');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  });
+  const [homepageJobs, setHomepageJobs] = useState(() => {
+    try {
+      const raw = localStorage.getItem('sahijob_jobs_cache');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  });
   const [employerJobs, setEmployerJobs] = useState([]);
   const [candidates, setCandidates] = useState([]);
 
@@ -108,10 +124,13 @@ function App() {
   });
   const [visibleJobsCount, setVisibleJobsCount] = useState(6);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!location.state?.tab && !location.hash) {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     }
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
     const isEmployerRoute = location.pathname.startsWith('/employer');
     if (isEmployerRoute && localStorage.getItem('employerToken')) {
       setUserRole('employer');
@@ -263,6 +282,9 @@ function App() {
           const formatted = data.data.map(job => ({ ...job, id: job._id }));
           setHomepageJobs(formatted);
           setJobs(formatted);
+          try {
+            localStorage.setItem('sahijob_jobs_cache', JSON.stringify(formatted));
+          } catch (_) {}
         }
       } catch (err) {
         console.error("Failed to fetch public homepage jobs:", err);

@@ -1021,9 +1021,17 @@ export default function SjLoggedInHeader({
 
   const avatarUrl = 
     userProfile?.avatar || 
+    userProfile?.photoURL ||
     parsedEmployeeUser?.avatar || 
+    parsedEmployeeUser?.photoURL ||
     parsedEmployeeUser?.profile?.avatar || 
     '';
+
+  const [avatarError, setAvatarError] = useState(false);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [avatarUrl]);
 
   const initial = (userName.charAt(0) || 'U').toUpperCase();
 
@@ -1199,10 +1207,11 @@ export default function SjLoggedInHeader({
             aria-label="Profile Account Menu"
             title={userName || 'Account'}
           >
-            {avatarUrl ? (
+            {avatarUrl && !avatarError ? (
               <img
                 src={avatarUrl}
                 alt={userName}
+                onError={() => setAvatarError(true)}
                 className="w-8 h-8 rounded-full object-cover border border-[var(--sj-line)]"
               />
             ) : (

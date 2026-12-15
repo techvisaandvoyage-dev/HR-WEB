@@ -11,6 +11,7 @@ import AllEmployeesTab from './AllEmployeesTab';
 import EmployerMessages from '../messages/EmployerMessages';
 import EmployerSettingsTab from './EmployerSettingsTab';
 import EmployerUserMenu from './EmployerUserMenu';
+import SjFooter from '../../sj-home/SjFooter';
 import { socket } from '../../../utils/socket';
 
 const EmployerDashboard = ({ onLogout, jobs, addJob, updateJob, candidates, rawAppsData, updateCandidateStatus, toggleJobStatus }) => {
@@ -360,22 +361,27 @@ const EmployerDashboard = ({ onLogout, jobs, addJob, updateJob, candidates, rawA
         </header>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6 lg:py-8 pb-24 min-[860px]:pb-8">
-          <div className="max-w-[1180px] w-full">
-            <Routes>
-              <Route index element={<DashboardOverview portalConfig={portalConfig?.dashboard} employerProfile={employerProfile} jobs={jobs} candidates={candidates} toggleJobStatus={toggleJobStatus} updateJob={updateJob} />} />
-              <Route path="/post-job" element={<PostJob addJob={addJob} updateJob={updateJob} />} />
-              <Route path="/manage-jobs" element={<ManageJobs portalConfig={portalConfig?.dashboard} employerProfile={employerProfile} jobs={jobs} candidates={candidates} toggleJobStatus={toggleJobStatus} updateJob={updateJob} />} />
-              <Route path="/applications" element={<CandidatesTab portalConfig={portalConfig?.applications} candidates={candidates} jobs={jobs} updateCandidateStatus={updateCandidateStatus} employerProfile={employerProfile} triggerNavRefresh={() => setRefreshNav(prev => !prev)} />} />
-              <Route path="/candidates" element={<AllEmployeesTab portalConfig={portalConfig?.candidates} candidates={candidates} jobs={jobs} employerProfile={employerProfile} />} />
-              <Route path="/all-employees" element={<AllEmployeesTab portalConfig={portalConfig?.candidates} candidates={candidates} jobs={jobs} employerProfile={employerProfile} />} />
-              <Route path="/company-profile" element={<CompanyProfileTab portalConfig={portalConfig?.account} employerProfile={employerProfile} />} />
-              <Route path="/account" element={<Navigate to="/employer/company-profile?tab=account" replace />} />
-              <Route path="/verification" element={<Navigate to="/employer/company-profile?tab=verification" replace />} />
-              {/* Placeholders for Messages and Settings */}
-              <Route path="/messages" element={<EmployerMessages portalConfig={portalConfig?.messages} candidates={candidates} jobs={jobs} triggerNavRefresh={() => setRefreshNav(prev => !prev)} updateCandidateStatus={updateCandidateStatus} employerProfile={employerProfile} />} />
-              <Route path="/settings" element={<EmployerSettingsTab portalConfig={portalConfig?.settings} />} />
-            </Routes>
+        <div className="flex-1 overflow-y-auto flex flex-col">
+          <div className="flex-1 px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6 lg:py-8">
+            <div className="max-w-[1180px] w-full">
+              <Routes>
+                <Route index element={<DashboardOverview portalConfig={portalConfig?.dashboard} employerProfile={employerProfile} jobs={jobs} candidates={candidates} toggleJobStatus={toggleJobStatus} updateJob={updateJob} />} />
+                <Route path="/post-job" element={<PostJob addJob={addJob} updateJob={updateJob} />} />
+                <Route path="/manage-jobs" element={<ManageJobs portalConfig={portalConfig?.dashboard} employerProfile={employerProfile} jobs={jobs} candidates={candidates} toggleJobStatus={toggleJobStatus} updateJob={updateJob} />} />
+                <Route path="/applications" element={<CandidatesTab portalConfig={portalConfig?.applications} candidates={candidates} jobs={jobs} updateCandidateStatus={updateCandidateStatus} employerProfile={employerProfile} triggerNavRefresh={() => setRefreshNav(prev => !prev)} />} />
+                <Route path="/candidates" element={<AllEmployeesTab portalConfig={portalConfig?.candidates} candidates={candidates} jobs={jobs} employerProfile={employerProfile} />} />
+                <Route path="/all-employees" element={<AllEmployeesTab portalConfig={portalConfig?.candidates} candidates={candidates} jobs={jobs} employerProfile={employerProfile} />} />
+                <Route path="/company-profile" element={<CompanyProfileTab portalConfig={portalConfig?.account} employerProfile={employerProfile} />} />
+                <Route path="/account" element={<Navigate to="/employer/company-profile?tab=account" replace />} />
+                <Route path="/verification" element={<Navigate to="/employer/company-profile?tab=verification" replace />} />
+                {/* Placeholders for Messages and Settings */}
+                <Route path="/messages" element={<EmployerMessages portalConfig={portalConfig?.messages} candidates={candidates} jobs={jobs} triggerNavRefresh={() => setRefreshNav(prev => !prev)} updateCandidateStatus={updateCandidateStatus} employerProfile={employerProfile} />} />
+                <Route path="/settings" element={<EmployerSettingsTab portalConfig={portalConfig?.settings} />} />
+              </Routes>
+            </div>
+          </div>
+          <div className="pb-16 min-[860px]:pb-0">
+            <SjFooter />
           </div>
         </div>
       </main>

@@ -547,6 +547,8 @@
   color: #c7cad1;
   padding: 64px 24px 28px;
   width: 100%;
+  margin-top: auto;
+  flex-shrink: 0;
 }
 
 .sj-gfg {

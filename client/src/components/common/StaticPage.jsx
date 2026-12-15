@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import Footer from './Footer';
+import SjFooter from '../sj-home/SjFooter';
 import BrandLogo from './BrandLogo';
 import 'react-quill-new/dist/quill.snow.css';
 
@@ -320,7 +320,7 @@ const StaticPage = () => {
       `}</style>
 
       {/* Footer */}
-      <Footer />
+      <SjFooter />
     </div>
   );
 };

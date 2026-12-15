@@ -7,6 +7,7 @@ import { compressFileIfNeeded } from '../../utils/fileCompressor';
 import { getEmployeeStoredValue, setEmployeeStoredValue } from '../../utils/employeeStorage';
 import { captureJobAttribution, getStoredAttribution, clearStoredAttribution, logJobVisitEvent } from '../../utils/attribution';
 import SEOHead from '../common/SEOHead';
+import SjFooter from '../sj-home/SjFooter';
 import { trackJobView, trackJobApplyClick } from '../../utils/analytics';
 import {
   countScreeningNumberDigits,
@@ -1424,7 +1425,7 @@ const DirectJobApply = ({ onAuthSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#fafaf9] text-slate-800 font-sans">
+    <div className="min-h-screen flex flex-col bg-[#fafaf9] text-slate-800 font-sans">
       
       {/* Top Navigation Bar */}
       <header className="bg-white border-b-[1.5px] border-[#0f172a] z-40 shrink-0">
@@ -3468,6 +3469,7 @@ const DirectJobApply = ({ onAuthSuccess }) => {
         );
       })()}
 
+      <SjFooter />
     </div>
   );
 };

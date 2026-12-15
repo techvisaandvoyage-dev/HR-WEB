@@ -120,32 +120,51 @@ function getPageLink(slug) {
   return `/page/${cleanSlug}`;
 }
 
+let memoryFooterConfig = null;
+let memoryFooterColumns = null;
+let memoryLogoConfig = null;
+
+function readStorageJson(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function getInitialLogoFromCache() {
+  if (memoryLogoConfig) return memoryLogoConfig;
+  const hp = readStorageJson('sahijob_homepage_cache');
+  return hp?.logo || null;
+}
+
 /**
  * Modern SahiJob Footer matching design mockup with full Admin CMS dynamic integration.
  * Fetches dynamic content, company description, contact details, active social links,
  * and published page columns configured by the administrator.
  */
 export default function SjFooter({ customConfig }) {
-  const [footerConfig, setFooterConfig] = useState(() => ({
-    companyName: 'SahiJob.com',
-    logoText: 'sahijob',
-    description:
-      'Discover opportunities that align with your passion and expertise. Connecting top talent with leading employers worldwide.',
-    phone: '+91 (800) 123-4567',
-    email: 'info@sahijob.com',
-    copyright: `© ${new Date().getFullYear()} SahiJob.com. All rights reserved.`,
-    socialLinks: [
-      { platform: 'Facebook', url: 'https://facebook.com', isActive: true },
-      { platform: 'Twitter', url: 'https://x.com', isActive: true },
-      { platform: 'Instagram', url: 'https://instagram.com', isActive: true },
-      { platform: 'LinkedIn', url: 'https://linkedin.com', isActive: true },
-    ],
-    columnOrder: ['Support', 'Legal', 'Services', 'Information'],
-    ...(customConfig || {}),
-  }));
+  const [footerConfig, setFooterConfig] = useState(() => {
+    const cached = memoryFooterConfig || readStorageJson('sahijob_footer_cache');
+    return {
+      companyName: 'SahiJob.com',
+      logoText: 'sahijob',
+      description: '',
+      phone: '',
+      email: '',
+      copyright: `© ${new Date().getFullYear()} SahiJob.com. All rights reserved.`,
+      socialLinks: [],
+      columnOrder: [],
+      ...(cached || {}),
+      ...(customConfig || {}),
+    };
+  });
 
-  const [columns, setColumns] = useState({});
-  const [logoConfig, setLogoConfig] = useState(null);
+  const [columns, setColumns] = useState(() => {
+    return memoryFooterColumns || readStorageJson('sahijob_footer_pages_cache') || {};
+  });
+  const [logoConfig, setLogoConfig] = useState(() => getInitialLogoFromCache());
 
   useEffect(() => {
     let isMounted = true;
@@ -157,8 +176,8 @@ export default function SjFooter({ customConfig }) {
           .catch(() => null);
 
         const pagesPromise = fetch(`${API_URL}/api/pages?status=Published`)
-          .then((res) => (res.ok ? res.json() : []))
-          .catch(() => []);
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null);
 
         const logoPromise = getCachedLogoConfig().catch(() => null);
 
@@ -171,6 +190,10 @@ export default function SjFooter({ customConfig }) {
         if (!isMounted) return;
 
         if (configData) {
+          memoryFooterConfig = configData;
+          try {
+            localStorage.setItem('sahijob_footer_cache', JSON.stringify(configData));
+          } catch (_) {}
           setFooterConfig((prev) => ({
             ...prev,
             ...configData,
@@ -178,18 +201,23 @@ export default function SjFooter({ customConfig }) {
         }
 
         if (logoData) {
+          memoryLogoConfig = logoData;
           setLogoConfig(logoData);
         }
 
-        if (Array.isArray(pagesData) && pagesData.length > 0) {
+        if (Array.isArray(pagesData)) {
           const grouped = pagesData.reduce((acc, page) => {
             const col = page.footer || 'Information';
             if (!acc[col]) acc[col] = [];
             acc[col].push(page);
             return acc;
           }, {});
+          memoryFooterColumns = grouped;
+          try {
+            localStorage.setItem('sahijob_footer_pages_cache', JSON.stringify(grouped));
+          } catch (_) {}
           setColumns(grouped);
-        } else {
+        } else if (!memoryFooterColumns && !readStorageJson('sahijob_footer_pages_cache')) {
           setColumns(DEFAULT_COLUMNS);
         }
       } catch (error) {
@@ -207,11 +235,11 @@ export default function SjFooter({ customConfig }) {
     (link) => link.isActive && link.url
   );
 
-  const activeColumns = Object.keys(columns).length > 0 ? columns : DEFAULT_COLUMNS;
+  const activeColumns = columns;
   const columnOrder =
     footerConfig.columnOrder && footerConfig.columnOrder.length > 0
       ? footerConfig.columnOrder
-      : ['Support', 'Legal', 'Services', 'Information'];
+      : Object.keys(activeColumns);
 
   const orderedEntries = [];
   columnOrder.forEach((colName) => {
@@ -226,7 +254,7 @@ export default function SjFooter({ customConfig }) {
   });
 
   return (
-    <footer className="sj-gfo">
+    <footer className="sj-theme sj-gfo">
       <div className="sj-gfg">
         <div className="sj-gbrand">
           <Link

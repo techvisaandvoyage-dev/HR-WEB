@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import SjLoggedInHeader from '../sj-home/SjLoggedInHeader';
 import SjGuestHeader from '../sj-home/SjGuestHeader';
+import SjFooter from '../sj-home/SjFooter';
 import ImageCropperModal from '../common/ImageCropperModal';
 import VideoPlayer from '../common/VideoPlayer';
 import AccountSecuritySection from './AccountSecuritySection';
@@ -1103,7 +1104,7 @@ const EmployeeProfile = () => {
     : [];
 
   return (
-    <div className="min-h-screen sj-profile sj-theme flex flex-col pb-16 bg-[#f8fafc] text-[var(--sj-ink)] font-sjsans selection:bg-[var(--sj-accS)] selection:text-[var(--sj-ink)]">
+    <div className="min-h-screen sj-profile sj-theme flex flex-col bg-[#f8fafc] text-[var(--sj-ink)] font-sjsans selection:bg-[var(--sj-accS)] selection:text-[var(--sj-ink)]">
       {/* Modern Navbar matching Homepage, MyJobs and Messages */}
       {isLoggedIn ? (
         <SjLoggedInHeader
@@ -1146,7 +1147,7 @@ const EmployeeProfile = () => {
       )}
 
       {/* Main Wrap Container */}
-      <main className="max-w-[1180px] w-full mx-auto px-4 sm:px-6 pt-6">
+      <main className="max-w-[1180px] w-full mx-auto px-4 sm:px-6 pt-6 pb-16 flex-1">
 
         {/* Back to Home Pill Button */}
         <div className="mb-5">
@@ -2295,6 +2296,8 @@ const EmployeeProfile = () => {
       <div className={`sj-toast ${toastMessage ? 'sj-show' : ''}`} role="status">
         {toastMessage}
       </div>
+
+      <SjFooter />
     </div>
   );
 };

@@ -5,6 +5,7 @@ import SjAvatar from './primitives/SjAvatar';
 import SjPill from './primitives/SjPill';
 import SjButton from './primitives/SjButton';
 import SjJobDetailsContent from './SjJobDetailsContent';
+import SjFooter from './SjFooter';
 import { formatSalary } from '../../utils/salaryUtils';
 import { getJobLocationBadges } from '../../data/preferredLocations';
 
@@ -323,6 +324,7 @@ export default function SjJobDetailsDrawer({
             onToggleSave={onToggleSave}
           />
         </div>
+        {!isSidebar && <SjFooter />}
       </aside>
     </>
   );

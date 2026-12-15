@@ -13,6 +13,7 @@ import DocumentPreviewModal from '../common/DocumentPreviewModal';
 import VideoPlayer from '../common/VideoPlayer';
 import InstituteAutocomplete from '../common/InstituteAutocomplete';
 import JobTitleAutocomplete from '../common/JobTitleAutocomplete';
+import SjFooter from '../sj-home/SjFooter';
 import CompanyAutocomplete from '../common/CompanyAutocomplete';
 import CountryCodeDropdown from '../common/CountryCodeDropdown';
 import { socket } from '../../utils/socket';
@@ -3639,7 +3640,8 @@ const EmployeeOnboarding = () => {
   const submitBtnText = cmsConfig?.buttons?.submitBtnText || 'Submit Profile';
 
   return (
-    <div className="min-h-screen sj-profile sj-theme flex items-center justify-center p-0 sm:p-4 md:p-8 font-['DM_Sans',sans-serif] bg-[#f3f5fa] text-[#101828]">
+    <div className="min-h-screen sj-profile sj-theme flex flex-col font-['DM_Sans',sans-serif] bg-[#f3f5fa] text-[#101828]">
+      <div className="flex-1 flex items-center justify-center p-0 sm:p-4 md:p-8">
       <div className="w-full max-w-4xl h-screen sm:h-[90vh] sm:max-h-[920px] bg-white rounded-none sm:rounded-[28px] shadow-[0_20px_50px_-15px_rgba(16,24,40,0.12)] flex flex-col overflow-hidden animate-fade-in border-0 sm:border sm:border-[#e3e8f0]">
         
         {/* Header & Progress */}
@@ -3738,6 +3740,7 @@ const EmployeeOnboarding = () => {
           </form>
         </div>
       </div>
+      </div>
       {/* Education Modal popup matching Employee Profile */}
       <EducationModal
         isOpen={isEduModalOpen}
@@ -3764,6 +3767,8 @@ const EmployeeOnboarding = () => {
         onDelete={handleDeleteExperienceModal}
         cmsConfig={cmsConfig}
       />
+
+      <SjFooter />
     </div>
   );
 };

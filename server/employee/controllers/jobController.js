@@ -19,26 +19,38 @@ exports.getAllJobs = async (req, res) => {
       .lean();
 
     const jobIds = jobs.map(j => j._id);
-    const applications = await Application.find({ jobId: { $in: jobIds } }).select('jobId status').lean();
+    const appStats = jobIds.length > 0
+      ? await Application.aggregate([
+          { $match: { jobId: { $in: jobIds } } },
+          {
+            $group: {
+              _id: '$jobId',
+              count: { $sum: 1 },
+              actions: {
+                $sum: {
+                  $cond: [
+                    {
+                      $in: [
+                        { $toLower: { $trim: { input: { $ifNull: ['$status', ''] } } } },
+                        ['new', 'viewed', 'applied', '']
+                      ]
+                    },
+                    0,
+                    1
+                  ]
+                }
+              }
+            }
+          }
+        ])
+      : [];
 
     const appsByJob = {};
     const actionsByJob = {};
-    const passive = ['new', 'viewed', 'applied'];
-
-    // Explicitly initialize every job with 0 counts so stale numbers are never returned
-    jobIds.forEach(id => {
-      const sId = String(id);
-      appsByJob[sId] = 0;
-      actionsByJob[sId] = 0;
-    });
-
-    applications.forEach(a => {
-      const jId = String(a.jobId);
-      appsByJob[jId] = (appsByJob[jId] || 0) + 1;
-      const statusStr = a.status ? String(a.status).toLowerCase().trim() : '';
-      if (statusStr && !passive.includes(statusStr)) {
-        actionsByJob[jId] = (actionsByJob[jId] || 0) + 1;
-      }
+    appStats.forEach(stat => {
+      const jId = String(stat._id);
+      appsByJob[jId] = stat.count || 0;
+      actionsByJob[jId] = stat.actions || 0;
     });
 
     const enriched = jobs.map(j => {

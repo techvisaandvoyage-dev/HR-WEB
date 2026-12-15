@@ -4,6 +4,7 @@ import JobApplicationModal from '../JobApplicationModal';
 import SjLoggedInHeader from '../../sj-home/SjLoggedInHeader';
 import SjGuestHeader from '../../sj-home/SjGuestHeader';
 import SjJobDetailsDrawer from '../../sj-home/SjJobDetailsDrawer';
+import SjFooter from '../../sj-home/SjFooter';
 import { getEmployeeStoredValue, setEmployeeStoredValue } from '../../../utils/employeeStorage';
 import { isLocationMatch, formatJobLocation } from '../../../data/preferredLocations';
 import { isExperienceMatch } from '../../../utils/experienceMatcher';
@@ -402,7 +403,7 @@ const MyJobs = ({ jobs = [] }) => {
   );
 
   return (
-    <div className="myjobs-container">
+    <div className="myjobs-container min-h-screen flex flex-col">
       {/* Modern Navbar matching Homepage */}
       {isLoggedIn ? (
         <SjLoggedInHeader
@@ -440,7 +441,7 @@ const MyJobs = ({ jobs = [] }) => {
       )}
 
       {/* Main Container */}
-      <main className="myjobs-pw">
+      <main className="myjobs-pw flex-1 w-full">
         
         {/* Back Button */}
         <button 
@@ -731,6 +732,8 @@ const MyJobs = ({ jobs = [] }) => {
         onClose={handleCloseModal} 
         job={selectedJob} 
       />
+
+      <SjFooter />
     </div>
   );
 };

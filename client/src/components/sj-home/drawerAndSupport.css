@@ -37,6 +37,8 @@
   transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   overflow-y: auto;
   overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.08);
   color: var(--sj-ink);
@@ -85,10 +87,9 @@
 .sj-drawer-topbar {
   position: sticky;
   top: 0;
-  background: rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: #ffffff;
   z-index: 20;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   border-bottom: 1.5px solid var(--sj-line);
@@ -177,7 +178,7 @@
   margin: 0 auto;
   width: 100%;
   box-sizing: border-box;
-  overflow-x: hidden;
+  flex: 1 0 auto;
 }
 
 .sj-drawer-title {

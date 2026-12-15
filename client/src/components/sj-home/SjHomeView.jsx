@@ -646,7 +646,7 @@ export default function SjHomeView({
   const showLoggedInFeed = isEmployeeRoute && isLoggedIn && userRole === 'employee';
 
   return (
-    <div className="sj-theme min-h-screen bg-white text-[var(--sj-ink)] font-sjsans selection:bg-[var(--sj-accS)] selection:text-[var(--sj-ink)]">
+    <div className="sj-theme min-h-screen flex flex-col bg-white text-[var(--sj-ink)] font-sjsans selection:bg-[var(--sj-accS)] selection:text-[var(--sj-ink)]">
       {/* 1. Header */}
       {showLoggedInFeed ? (
         <SjLoggedInHeader
@@ -689,7 +689,7 @@ export default function SjHomeView({
       )}
 
       {/* 2. Main Content */}
-      <main id="sj-main-content">
+      <main id="sj-main-content" className="flex-1">
         {showLoggedInFeed ? (
           <div className="max-w-[1100px] mx-auto px-4 sm:px-6 py-4 sm:py-8 pb-24 sm:pb-8">
             {/* Job List Feed */}
