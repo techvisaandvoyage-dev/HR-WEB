@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import FooterLogoEditor, { DEFAULT_FOOTER_LOGO } from '../common/FooterLogoEditor';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
@@ -9,8 +10,10 @@ export default function ContentForm() {
     description: '',
     phone: '',
     email: '',
-    copyright: ''
+    copyright: '',
+    footerLogo: DEFAULT_FOOTER_LOGO,
   });
+  const [navbarLogo, setNavbarLogo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
@@ -19,17 +22,27 @@ export default function ContentForm() {
     const fetchFooterConfig = async () => {
       try {
         setLoading(true);
-        const res = await fetch(`${API_URL}/api/footer`);
-        if (res.ok) {
-          const data = await res.json();
+        const [footerRes, homepageRes] = await Promise.all([
+          fetch(`${API_URL}/api/footer`),
+          fetch(`${API_URL}/api/homepage`).catch(() => null),
+        ]);
+        if (footerRes.ok) {
+          const data = await footerRes.json();
           setFormData({
             companyName: data.companyName || '',
             logoText: data.logoText || 'Jobs',
             description: data.description || '',
             phone: data.phone || '',
             email: data.email || '',
-            copyright: data.copyright || ''
+            copyright: data.copyright || '',
+            footerLogo: { ...DEFAULT_FOOTER_LOGO, ...(data.footerLogo || {}) },
           });
+        }
+        if (homepageRes && homepageRes.ok) {
+          const hpJson = await homepageRes.json();
+          if (hpJson?.data?.logo) {
+            setNavbarLogo(hpJson.data.logo);
+          }
         }
       } catch (err) {
         console.error('Failed to load footer config:', err);
@@ -82,6 +95,23 @@ export default function ContentForm() {
           <span>{message.text}</span>
         </div>
       )}
+
+      {/* Footer Logo Upload / Override Section */}
+      <div className="p-5 sm:p-6 bg-gray-50/60 border border-gray-200 rounded-2xl space-y-4">
+        <div>
+          <h3 className="text-base font-bold text-gray-900">Footer Logo</h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Upload a separate logo for the footer (e.g. a white/light logo for the dark footer background) or use the navbar logo.
+          </p>
+        </div>
+        <FooterLogoEditor
+          footerLogo={formData.footerLogo}
+          navbarLogo={navbarLogo}
+          onChange={(nextFooterLogo) =>
+            setFormData((prev) => ({ ...prev, footerLogo: nextFooterLogo }))
+          }
+        />
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>

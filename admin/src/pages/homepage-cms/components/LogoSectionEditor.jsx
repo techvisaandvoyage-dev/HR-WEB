@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import CMSGuidelineBanner from './CMSGuidelineBanner';
+import FooterLogoEditor, { DEFAULT_FOOTER_LOGO } from '../../../components/common/FooterLogoEditor';
 import { uploadFileToStorage, deleteFileFromStorage } from '../../../utils/firebaseStorage';
 
 /**
@@ -326,6 +327,43 @@ const LogoSectionEditor = ({ data, onChange, onSave, isSaving }) => {
           </button>
         </div>
 
+      </div>
+
+      {/* Footer Logo Configuration Card */}
+      <div className="bg-white border border-gray-200 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6">
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Footer Logo (Optional)</h3>
+          <p className="text-sm text-gray-500 mt-1">
+            Upload a different logo for the dark website footer (for example, a white or light-colored version), or keep it the same as the navbar logo.
+          </p>
+        </div>
+
+        <FooterLogoEditor
+          footerLogo={data?.footerLogo || DEFAULT_FOOTER_LOGO}
+          navbarLogo={logo}
+          onChange={(nextFooterLogo) => onChange('footerLogo', nextFooterLogo)}
+        />
+
+        <div className="pt-6 border-t border-gray-100 flex items-center justify-end">
+          <button
+            type="button"
+            onClick={onSave}
+            disabled={isSaving}
+            className="px-6 py-2.5 bg-green-700 hover:bg-green-800 text-white rounded-xl text-sm font-bold shadow-md shadow-green-700/20 hover:shadow-lg transition-all duration-200 disabled:opacity-50 flex items-center gap-2"
+          >
+            {isSaving ? (
+              <>
+                <svg className="animate-spin h-4 w-4 text-white" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                </svg>
+                Saving...
+              </>
+            ) : (
+              'Save Logo Changes'
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

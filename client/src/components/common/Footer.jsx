@@ -135,6 +135,22 @@ const Footer = () => {
 
   const activeSocialLinks = (footerConfig.socialLinks || []).filter(link => link.isActive);
 
+  const footerLogoCustomConfig =
+    footerConfig.footerLogo?.type === 'image' && footerConfig.footerLogo?.imageUrl
+      ? {
+          type: 'image',
+          imageUrl: footerConfig.footerLogo.imageUrl,
+          altText: footerConfig.footerLogo.altText || footerConfig.companyName || 'sahijob.com',
+          height: footerConfig.footerLogo.height || 34,
+        }
+      : footerConfig.footerLogo?.type === 'text'
+        ? {
+            type: 'text',
+            text: footerConfig.footerLogo.text || footerConfig.logoText || 'sahijob',
+            accentText: footerConfig.footerLogo.accentText !== undefined ? footerConfig.footerLogo.accentText : '.com',
+          }
+        : undefined;
+
   return (
     <footer className="w-full bg-white text-gray-600 font-sans border-t border-gray-200 pt-10 sm:pt-16 pb-8 sm:pb-12 mt-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-12">
@@ -144,7 +160,7 @@ const Footer = () => {
           {/* Brand & Social Section */}
           <div className="lg:col-span-4 space-y-4 sm:space-y-6">
             <Link to="/" onClick={() => window.scrollTo(0, 0)} className="inline-block group">
-              <BrandLogo className="text-2xl sm:text-3xl" defaultHeight={34} />
+              <BrandLogo className="text-2xl sm:text-3xl" defaultHeight={34} customConfig={footerLogoCustomConfig} />
             </Link>
 
             <p className="text-sm text-gray-600 leading-relaxed max-w-sm">

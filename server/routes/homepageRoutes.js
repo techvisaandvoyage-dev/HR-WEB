@@ -20,6 +20,31 @@ router.get('/', async (req, res) => {
       plainConfig.hidePostedByCardGlobally = false;
     }
 
+    // Include footerLogo from FooterConfig so Homepage -> Upload Logo stays in sync with Footer & Icons
+    try {
+      const FooterConfig = require('../models/FooterConfig');
+      const footerCfg = await FooterConfig.findOne();
+      plainConfig.footerLogo = footerCfg?.footerLogo
+        ? toPlain(footerCfg.footerLogo)
+        : {
+            type: 'same',
+            text: 'sahijob',
+            accentText: '.com',
+            imageUrl: '',
+            altText: 'sahijob.com',
+            height: 34
+          };
+    } catch (e) {
+      plainConfig.footerLogo = {
+        type: 'same',
+        text: 'sahijob',
+        accentText: '.com',
+        imageUrl: '',
+        altText: 'sahijob.com',
+        height: 34
+      };
+    }
+
     // Ensure jobMatchBanner is populated from step6 or fallback
     if (!plainConfig.jobMatchBanner && plainConfig.employerPostJob?.step6) {
       plainConfig.jobMatchBanner = plainConfig.employerPostJob.step6;
@@ -45,6 +70,20 @@ router.put('/', async (req, res) => {
     const updateData = { ...req.body };
     delete updateData._id;
     delete updateData.__v;
+
+    // Synchronize footerLogo to FooterConfig if provided from Homepage -> Upload Logo
+    if (updateData.footerLogo) {
+      try {
+        const FooterConfig = require('../models/FooterConfig');
+        await FooterConfig.findOneAndUpdate(
+          {},
+          { $set: { footerLogo: updateData.footerLogo } },
+          { upsert: true, setDefaultsOnInsert: true }
+        );
+      } catch (footerErr) {
+        console.warn('Could not sync footerLogo to FooterConfig:', footerErr.message);
+      }
+    }
 
     // Synchronize hidePostedByCardGlobally to SiteSettings and all Employer documents if provided
     if (typeof updateData.hidePostedByCardGlobally !== 'undefined') {

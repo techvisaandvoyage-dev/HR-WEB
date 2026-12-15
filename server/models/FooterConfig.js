@@ -24,6 +24,37 @@ const footerConfigSchema = new mongoose.Schema({
     type: String,
     default: 'sahijob',
   },
+  footerLogo: {
+    type: {
+      type: String,
+      enum: ['same', 'text', 'image'],
+      default: 'same',
+    },
+    text: {
+      type: String,
+      default: 'sahijob',
+    },
+    accentText: {
+      type: String,
+      default: '.com',
+    },
+    imageUrl: {
+      type: String,
+      default: '',
+    },
+    altText: {
+      type: String,
+      default: 'sahijob.com',
+    },
+    height: {
+      type: Number,
+      default: 34,
+    },
+    offsetX: {
+      type: Number,
+      default: 0,
+    },
+  },
   description: {
     type: String,
     default: 'Discover opportunities that align with your passion and expertise. Connecting top talent with leading employers worldwide.',

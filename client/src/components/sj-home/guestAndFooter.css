@@ -552,15 +552,48 @@
 .sj-gfg {
   max-width: 1200px;
   margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(260px, 2fr) repeat(var(--footer-cols, 4), minmax(130px, 1fr));
-  gap: 36px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 48px;
+}
+
+.sj-gbrand {
+  max-width: 360px;
+  flex: 0 1 360px;
+}
+
+.sj-gcols {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 36px 56px;
+  margin-left: auto;
+}
+
+.sj-gcols > div {
+  min-width: 130px;
 }
 
 .sj-gfo .sj-logo {
   font-size: 28px;
+  margin-left: 0;
   margin-bottom: 16px;
   color: #fff;
+  width: auto;
+  height: auto;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  justify-content: flex-start;
+}
+
+.sj-gfo .sj-logo img {
+  display: block;
+  width: auto;
+  object-fit: contain;
+  object-position: left center;
 }
 
 .sj-gfo .sj-logo b {
@@ -658,17 +691,28 @@
 
 @media (max-width: 860px) {
   .sj-gfg {
-    grid-template-columns: 1fr 1fr;
-    gap: 28px;
+    flex-direction: column;
+    gap: 32px;
   }
-  .sj-gfg > div:first-child {
-    grid-column: 1 / -1;
+  .sj-gbrand {
+    max-width: 100%;
+    flex: none;
+  }
+  .sj-gcols {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+    gap: 28px 40px;
   }
 }
 
 @media (max-width: 540px) {
   .sj-gfg {
-    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .sj-gcols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 24px;
   }
 }

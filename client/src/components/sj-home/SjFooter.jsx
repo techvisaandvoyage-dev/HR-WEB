@@ -227,11 +227,8 @@ export default function SjFooter({ customConfig }) {
 
   return (
     <footer className="sj-gfo">
-      <div
-        className="sj-gfg"
-        style={{ '--footer-cols': orderedEntries.length || 4 }}
-      >
-        <div>
+      <div className="sj-gfg">
+        <div className="sj-gbrand">
           <Link
             to="/"
             onClick={() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' })}
@@ -239,7 +236,29 @@ export default function SjFooter({ customConfig }) {
             style={{ color: '#fff', textDecoration: 'none', marginBottom: '16px' }}
             aria-label="SahiJob Home"
           >
-            {logoConfig?.type === 'image' && logoConfig.imageUrl ? (
+            {footerConfig.footerLogo?.type === 'image' && footerConfig.footerLogo?.imageUrl ? (
+              <img
+                src={footerConfig.footerLogo.imageUrl}
+                alt={footerConfig.footerLogo.altText || footerConfig.companyName || 'SahiJob.com'}
+                style={{
+                  height: `${footerConfig.footerLogo.height || 34}px`,
+                  width: 'auto',
+                  maxWidth: '200px',
+                  objectFit: 'contain',
+                  objectPosition: 'left center',
+                  marginLeft: `${footerConfig.footerLogo.offsetX || 0}px`,
+                }}
+              />
+            ) : footerConfig.footerLogo?.type === 'text' ? (
+              <span className="inline-flex items-center tracking-tight">
+                <span style={{ color: '#ffffff' }}>
+                  {footerConfig.footerLogo.text || footerConfig.logoText || 'sahijob'}
+                </span>
+                <span style={{ color: 'var(--sj-accL, var(--sj-acc))' }}>
+                  {footerConfig.footerLogo.accentText !== undefined ? footerConfig.footerLogo.accentText : '.com'}
+                </span>
+              </span>
+            ) : logoConfig?.type === 'image' && logoConfig.imageUrl ? (
               <img
                 src={logoConfig.imageUrl}
                 alt={logoConfig.altText || footerConfig.companyName || 'SahiJob.com'}
@@ -303,7 +322,8 @@ export default function SjFooter({ customConfig }) {
           )}
         </div>
 
-        {orderedEntries.map(([colName, pages]) => (
+        <div className="sj-gcols">
+          {orderedEntries.map(([colName, pages]) => (
           <div key={colName}>
             <h4>{colName}</h4>
             {pages.map((page, idx) => {
@@ -354,6 +374,7 @@ export default function SjFooter({ customConfig }) {
             })}
           </div>
         ))}
+        </div>
       </div>
 
       <div className="sj-gcp">
