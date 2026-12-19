@@ -1,6 +1,7 @@
 const SupportProblem = require('../models/SupportProblem');
 const SupportRequest = require('../models/SupportRequest');
 const SupportQuickReply = require('../models/SupportQuickReply');
+const cacheService = require('../services/cacheService');
 const { getIO } = require('../socket');
 
 // Helper to escape regex special characters
@@ -47,37 +48,39 @@ const autoFixAllRolesOrders = async () => {
  */
 exports.getAllProblems = async (req, res) => {
   try {
-    // If guest (without login) role has 0 problems, check if any login-related problem was mistakenly put in other roles or seed defaults
-    const guestCount = await SupportProblem.countDocuments({ role: 'guest' });
-    if (guestCount === 0) {
-      // Move any mistakenly tagged login problems to guest
-      const misplacedLoginProblems = await SupportProblem.find({
-        role: { $in: ['consultant', 'employee', 'employer'] },
-        title: { $regex: /unable to login|login issue|otp not received/i }
-      });
-      for (const p of misplacedLoginProblems) {
-        await SupportProblem.updateOne({ _id: p._id }, { $set: { role: 'guest' } });
-      }
+    const problems = await cacheService.getOrSet(
+      'admin:support:problems',
+      async () => {
+        const guestCount = await SupportProblem.countDocuments({ role: 'guest' });
+        if (guestCount === 0) {
+          const misplacedLoginProblems = await SupportProblem.find({
+            role: { $in: ['consultant', 'employee', 'employer'] },
+            title: { $regex: /unable to login|login issue|otp not received/i }
+          });
+          for (const p of misplacedLoginProblems) {
+            await SupportProblem.updateOne({ _id: p._id }, { $set: { role: 'guest' } });
+          }
 
-      // Check count again
-      const refreshedGuestCount = await SupportProblem.countDocuments({ role: 'guest' });
-      if (refreshedGuestCount === 0) {
-        const defaultGuestProblems = [
-          { title: 'I am unable to login', role: 'guest', order: 0, isActive: true },
-          { title: 'OTP not received during login', role: 'guest', order: 1, isActive: true },
-          { title: 'Account locked / OTP attempts exceeded', role: 'guest', order: 2, isActive: true },
-          { title: 'Problem in registration / creating account', role: 'guest', order: 3, isActive: true },
-          { title: 'Forgot password / login credentials', role: 'guest', order: 4, isActive: true },
-          { title: 'Other login or account access issue', role: 'guest', order: 5, isActive: true },
-        ];
-        await SupportProblem.insertMany(defaultGuestProblems);
-      }
-    }
+          const refreshedGuestCount = await SupportProblem.countDocuments({ role: 'guest' });
+          if (refreshedGuestCount === 0) {
+            const defaultGuestProblems = [
+              { title: 'I am unable to login', role: 'guest', order: 0, isActive: true },
+              { title: 'OTP not received during login', role: 'guest', order: 1, isActive: true },
+              { title: 'Account locked / OTP attempts exceeded', role: 'guest', order: 2, isActive: true },
+              { title: 'Problem in registration / creating account', role: 'guest', order: 3, isActive: true },
+              { title: 'Forgot password / login credentials', role: 'guest', order: 4, isActive: true },
+              { title: 'Other login or account access issue', role: 'guest', order: 5, isActive: true },
+            ];
+            await SupportProblem.insertMany(defaultGuestProblems);
+          }
+        }
 
-    // Automatically repair any legacy duplicate orders across all roles
-    await autoFixAllRolesOrders();
+        await autoFixAllRolesOrders();
+        return SupportProblem.find().sort({ role: 1, order: 1, createdAt: 1 }).lean();
+      },
+      { ttlSeconds: 60, l1TtlSeconds: 20 }
+    );
 
-    const problems = await SupportProblem.find().sort({ role: 1, order: 1, createdAt: 1 }).lean();
     return res.status(200).json({
       success: true,
       data: problems,
@@ -169,6 +172,7 @@ exports.createProblem = async (req, res) => {
     await normalizeRoleOrders(targetRole);
 
     const freshProblem = await SupportProblem.findById(problem._id).lean();
+    await Promise.all([cacheService.delByPrefix('support:problems:'), cacheService.del('admin:support:problems')]);
 
     return res.status(201).json({
       success: true,
@@ -267,6 +271,7 @@ exports.updateProblem = async (req, res) => {
     }
 
     const updatedProblem = await SupportProblem.findById(id).lean();
+    await Promise.all([cacheService.delByPrefix('support:problems:'), cacheService.del('admin:support:problems')]);
 
     return res.status(200).json({
       success: true,
@@ -302,6 +307,7 @@ exports.toggleProblemActive = async (req, res) => {
 
     problem.isActive = !problem.isActive;
     await problem.save();
+    await Promise.all([cacheService.delByPrefix('support:problems:'), cacheService.del('admin:support:problems')]);
 
     return res.status(200).json({
       success: true,
@@ -376,6 +382,7 @@ exports.moveProblem = async (req, res) => {
     await refreshed.save();
 
     await normalizeRoleOrders(refreshed.role);
+    await Promise.all([cacheService.delByPrefix('support:problems:'), cacheService.del('admin:support:problems')]);
 
     return res.status(200).json({
       success: true,
@@ -415,6 +422,7 @@ exports.deleteProblem = async (req, res) => {
     );
 
     await normalizeRoleOrders(problem.role);
+    await Promise.all([cacheService.delByPrefix('support:problems:'), cacheService.del('admin:support:problems')]);
 
     return res.status(200).json({
       success: true,
@@ -545,6 +553,7 @@ exports.resolveSupportRequest = async (req, res) => {
     request.resolvedAt = new Date();
     request.resolvedBy = req.user?._id || null;
     await request.save();
+    await Promise.all([cacheService.del(`support:req_msgs:${id}`), cacheService.delByPrefix('support:my_requests:')]);
 
     try {
       const io = getIO();
@@ -599,6 +608,7 @@ exports.reopenSupportRequest = async (req, res) => {
     request.resolvedAt = null;
     request.resolvedBy = null;
     await request.save();
+    await Promise.all([cacheService.del(`support:req_msgs:${id}`), cacheService.delByPrefix('support:my_requests:')]);
 
     try {
       const io = getIO();
@@ -647,6 +657,7 @@ exports.deleteSupportRequest = async (req, res) => {
         message: 'Support request not found',
       });
     }
+    await Promise.all([cacheService.del(`support:req_msgs:${id}`), cacheService.delByPrefix('support:my_requests:')]);
 
     try {
       const io = getIO();
@@ -692,6 +703,7 @@ exports.adminReply = async (req, res) => {
     request.messages.push(msg);
     request.hasUnreadAdminReply = true;
     await request.save();
+    await Promise.all([cacheService.del(`support:req_msgs:${id}`), cacheService.delByPrefix('support:my_requests:')]);
 
     // Broadcast message instantly to client room and admin room
     try {
@@ -778,13 +790,20 @@ const normalizeQuickReplyOrders = async () => {
  */
 exports.getAllQuickReplies = async (req, res) => {
   try {
-    await normalizeQuickReplyOrders();
-    let list = await SupportQuickReply.find().sort({ order: 1, createdAt: 1 }).lean();
-    if (!list || list.length === 0) {
-      const { seedSupportQuickReplies } = require('./supportController');
-      await seedSupportQuickReplies();
-      list = await SupportQuickReply.find().sort({ order: 1, createdAt: 1 }).lean();
-    }
+    const list = await cacheService.getOrSet(
+      'admin:support:quick_replies',
+      async () => {
+        await normalizeQuickReplyOrders();
+        let items = await SupportQuickReply.find().sort({ order: 1, createdAt: 1 }).lean();
+        if (!items || items.length === 0) {
+          const { seedSupportQuickReplies } = require('./supportController');
+          await seedSupportQuickReplies();
+          items = await SupportQuickReply.find().sort({ order: 1, createdAt: 1 }).lean();
+        }
+        return items;
+      },
+      { ttlSeconds: 60, l1TtlSeconds: 20 }
+    );
     return res.status(200).json({ success: true, data: list });
   } catch (error) {
     console.error('getAllQuickReplies error:', error);
@@ -811,6 +830,7 @@ exports.createQuickReply = async (req, res) => {
       isActive: isActive !== false,
     });
     await normalizeQuickReplyOrders();
+    await cacheService.del('support:quick_replies', 'admin:support:quick_replies');
     return res.status(201).json({ success: true, message: 'Quick reply created successfully.', data: created });
   } catch (error) {
     console.error('createQuickReply error:', error);
@@ -836,6 +856,7 @@ exports.updateQuickReply = async (req, res) => {
     if (isActive !== undefined) existing.isActive = Boolean(isActive);
     await existing.save();
     await normalizeQuickReplyOrders();
+    await cacheService.del('support:quick_replies', 'admin:support:quick_replies');
     return res.status(200).json({ success: true, message: 'Quick reply updated successfully.', data: existing });
   } catch (error) {
     console.error('updateQuickReply error:', error);
@@ -855,6 +876,7 @@ exports.toggleQuickReplyActive = async (req, res) => {
     if (!reply) return res.status(404).json({ success: false, message: 'Quick reply not found.' });
     reply.isActive = !reply.isActive;
     await reply.save();
+    await cacheService.del('support:quick_replies', 'admin:support:quick_replies');
     return res.status(200).json({ success: true, message: `Quick reply ${reply.isActive ? 'activated' : 'deactivated'}.`, data: reply });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Failed to toggle status.' });
@@ -884,6 +906,7 @@ exports.moveQuickReply = async (req, res) => {
     await current.save();
     await swapTarget.save();
     await normalizeQuickReplyOrders();
+    await cacheService.del('support:quick_replies', 'admin:support:quick_replies');
     return res.status(200).json({ success: true, message: 'Order updated successfully.' });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Failed to reorder quick reply.' });
@@ -901,6 +924,7 @@ exports.deleteQuickReply = async (req, res) => {
     const deleted = await SupportQuickReply.findByIdAndDelete(id);
     if (!deleted) return res.status(404).json({ success: false, message: 'Quick reply not found.' });
     await normalizeQuickReplyOrders();
+    await cacheService.del('support:quick_replies', 'admin:support:quick_replies');
     return res.status(200).json({ success: true, message: 'Quick reply deleted successfully.' });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Failed to delete quick reply.' });

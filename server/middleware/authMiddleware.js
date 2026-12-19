@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const Employee = require('../employee/models/Employee');
 const { userApiRateLimiter } = require('./rateLimiters');
 const { respondIfAccountBlocked } = require('../utils/accountStatus');
+const cacheService = require('../services/cacheService');
 
 const protectEmployee = async (req, res, next) => {
   let token;
@@ -17,8 +18,16 @@ const protectEmployee = async (req, res, next) => {
       // Verify token
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-      // Get user from the token
-      req.employee = await Employee.findById(decoded.id).select('-password');
+      // Get user from L1+L2 cache or DB
+      req.employee = await cacheService.getOrSet(
+        `auth:employee:${decoded.id}`,
+        async () => {
+          const doc = await Employee.findById(decoded.id).select('-password').lean();
+          if (doc && doc._id) doc.id = String(doc._id);
+          return doc || null;
+        },
+        { ttlSeconds: 120, l1TtlSeconds: 120 }
+      );
       if (!req.employee) {
         return res.status(401).json({ message: 'Not authorized, user not found' });
       }
@@ -54,7 +63,15 @@ const protectEmployer = async (req, res, next) => {
       }
       const decoded = jwt.verify(token, process.env.JWT_SECRET || 'secret123');
 
-      req.user = await Employer.findById(decoded.id).select('-password');
+      req.user = await cacheService.getOrSet(
+        `auth:employer:${decoded.id}`,
+        async () => {
+          const doc = await Employer.findById(decoded.id).select('-password').lean();
+          if (doc && doc._id) doc.id = String(doc._id);
+          return doc || null;
+        },
+        { ttlSeconds: 120, l1TtlSeconds: 120 }
+      );
       if (!req.user) {
         return res.status(401).json({ message: 'Not authorized, employer not found' });
       }

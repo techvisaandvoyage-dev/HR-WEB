@@ -76,7 +76,9 @@ const SupportRequestSchema = new mongoose.Schema({
 // Add required indexes on status, userType, createdAt, email
 SupportRequestSchema.index({ status: 1, createdAt: -1 });
 SupportRequestSchema.index({ userType: 1, createdAt: -1 });
+SupportRequestSchema.index({ userId: 1, createdAt: -1 });
 SupportRequestSchema.index({ email: 1, createdAt: -1 });
+SupportRequestSchema.index({ phone: 1 });
 SupportRequestSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model('SupportRequest', SupportRequestSchema);

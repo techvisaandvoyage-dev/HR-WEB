@@ -3,68 +3,75 @@ const Application = require('../../models/Application');
 const Employee = require('../models/Employee');
 const Employer = require('../../employer/models/Employer');
 const googleSheetService = require('../../services/googleSheetService');
+const cacheService = require('../../services/cacheService');
 
 // @desc    Get all active jobs
 // @route   GET /api/employee/jobs
 // @access  Public or Private (Let's make it private if needed, but usually jobs can be public)
 exports.getAllJobs = async (req, res) => {
   try {
-    // Only return jobs from verified employers to candidates
-    const verifiedEmployers = await Employer.find({ 'verification.status': 'verified' }).select('_id').lean();
-    const verifiedEmployerIds = verifiedEmployers.map(e => e._id);
+    const enriched = await cacheService.getOrSet(
+      'jobs:public:list',
+      async () => {
+        // Only return jobs from verified employers to candidates
+        const verifiedEmployers = await Employer.find({ 'verification.status': 'verified' }).select('_id').lean();
+        const verifiedEmployerIds = verifiedEmployers.map(e => e._id);
 
-    const jobs = await Job.find({ status: 'Active', employerId: { $in: verifiedEmployerIds } })
-      .populate('employerId', 'fullName designation companyName hiringFor employees industry location aboutCompany website hidePostedByCard hideJobAnalytics isConsultant companyLogo verification')
-      .sort({ createdAt: -1 })
-      .lean();
+        const jobs = await Job.find({ status: 'Active', employerId: { $in: verifiedEmployerIds } })
+          .populate('employerId', 'fullName designation companyName hiringFor employees industry location aboutCompany website hidePostedByCard hideJobAnalytics isConsultant companyLogo verification')
+          .sort({ createdAt: -1 })
+          .lean();
 
-    const jobIds = jobs.map(j => j._id);
-    const appStats = jobIds.length > 0
-      ? await Application.aggregate([
-          { $match: { jobId: { $in: jobIds } } },
-          {
-            $group: {
-              _id: '$jobId',
-              count: { $sum: 1 },
-              actions: {
-                $sum: {
-                  $cond: [
-                    {
-                      $in: [
-                        { $toLower: { $trim: { input: { $ifNull: ['$status', ''] } } } },
-                        ['new', 'viewed', 'applied', '']
+        const jobIds = jobs.map(j => j._id);
+        const appStats = jobIds.length > 0
+          ? await Application.aggregate([
+              { $match: { jobId: { $in: jobIds } } },
+              {
+                $group: {
+                  _id: '$jobId',
+                  count: { $sum: 1 },
+                  actions: {
+                    $sum: {
+                      $cond: [
+                        {
+                          $in: [
+                            { $toLower: { $trim: { input: { $ifNull: ['$status', ''] } } } },
+                            ['new', 'viewed', 'applied', '']
+                          ]
+                        },
+                        0,
+                        1
                       ]
-                    },
-                    0,
-                    1
-                  ]
+                    }
+                  }
                 }
               }
-            }
-          }
-        ])
-      : [];
+            ])
+          : [];
 
-    const appsByJob = {};
-    const actionsByJob = {};
-    appStats.forEach(stat => {
-      const jId = String(stat._id);
-      appsByJob[jId] = stat.count || 0;
-      actionsByJob[jId] = stat.actions || 0;
-    });
+        const appsByJob = {};
+        const actionsByJob = {};
+        appStats.forEach(stat => {
+          const jId = String(stat._id);
+          appsByJob[jId] = stat.count || 0;
+          actionsByJob[jId] = stat.actions || 0;
+        });
 
-    const enriched = jobs.map(j => {
-      const jId = String(j._id);
-      const liveApps = appsByJob[jId] !== undefined ? appsByJob[jId] : 0;
-      const liveActions = actionsByJob[jId] !== undefined ? actionsByJob[jId] : 0;
-      const liveViews = Math.max(j.views || 0, Array.isArray(j.viewedBy) ? j.viewedBy.length : 0, liveApps);
-      return {
-        ...j,
-        applications: liveApps,
-        views: liveViews,
-        recruiterActions: Math.min(liveActions, liveApps)
-      };
-    });
+        return jobs.map(j => {
+          const jId = String(j._id);
+          const liveApps = appsByJob[jId] !== undefined ? appsByJob[jId] : 0;
+          const liveActions = actionsByJob[jId] !== undefined ? actionsByJob[jId] : 0;
+          const liveViews = Math.max(j.views || 0, Array.isArray(j.viewedBy) ? j.viewedBy.length : 0, liveApps);
+          return {
+            ...j,
+            applications: liveApps,
+            views: liveViews,
+            recruiterActions: Math.min(liveActions, liveApps)
+          };
+        });
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
 
     res.status(200).json({ success: true, data: enriched });
   } catch (error) {
@@ -77,38 +84,58 @@ exports.getAllJobs = async (req, res) => {
 // @access  Public
 exports.getJobById = async (req, res) => {
   try {
-    const job = await Job.findById(req.params.id)
-      .populate('employerId', 'fullName designation companyName hiringFor employees industry location aboutCompany website hidePostedByCard hideJobAnalytics isConsultant companyLogo verification')
-      .lean();
-    if (!job) {
-      return res.status(404).json({ success: false, message: 'Job not found' });
-    }
-
     // Admin / internal preview can always view job details regardless of verification status
     const isAdmin = req.headers['x-admin-auth'] === 'true' || Boolean(req.admin);
-    if (!isAdmin && (!job.employerId || job.employerId.verification?.status !== 'verified')) {
-      return res.status(404).json({ success: false, code: 'JOB_UNAVAILABLE', message: 'This job is currently unavailable' });
-    }
 
-    const apps = await Application.find({ jobId: job._id }).select('status').lean();
-    const liveApps = apps.length;
-    const passive = ['new', 'viewed', 'applied'];
-    const liveActions = apps.filter(a => {
-      const s = a.status ? String(a.status).toLowerCase().trim() : '';
-      return s && !passive.includes(s);
-    }).length;
+    const buildJobPayload = async () => {
+      const job = await Job.findById(req.params.id)
+        .populate('employerId', 'fullName designation companyName hiringFor employees industry location aboutCompany website hidePostedByCard hideJobAnalytics isConsultant companyLogo verification')
+        .lean();
+      if (!job) {
+        return { status: 404, body: { success: false, message: 'Job not found' } };
+      }
 
-    const liveViews = Math.max(job.views || 0, Array.isArray(job.viewedBy) ? job.viewedBy.length : 0, liveApps);
+      if (!isAdmin && (!job.employerId || job.employerId.verification?.status !== 'verified')) {
+        return { status: 404, body: { success: false, code: 'JOB_UNAVAILABLE', message: 'This job is currently unavailable' } };
+      }
 
-    res.status(200).json({ 
-      success: true, 
-      data: {
-        ...job,
-        applications: liveApps,
-        views: liveViews,
-        recruiterActions: Math.min(liveActions, liveApps)
-      } 
-    });
+      const apps = await Application.find({ jobId: job._id }).select('status').lean();
+      const liveApps = apps.length;
+      const passive = ['new', 'viewed', 'applied'];
+      const liveActions = apps.filter(a => {
+        const s = a.status ? String(a.status).toLowerCase().trim() : '';
+        return s && !passive.includes(s);
+      }).length;
+
+      const liveViews = Math.max(job.views || 0, Array.isArray(job.viewedBy) ? job.viewedBy.length : 0, liveApps);
+
+      return {
+        status: 200,
+        body: {
+          success: true,
+          data: {
+            ...job,
+            applications: liveApps,
+            views: liveViews,
+            recruiterActions: Math.min(liveActions, liveApps)
+          }
+        }
+      };
+    };
+
+    const result = isAdmin
+      ? await buildJobPayload()
+      : await cacheService.getOrSet(
+          `jobs:public:detail:${req.params.id}`,
+          buildJobPayload,
+          {
+            ttlSeconds: 120,
+            l1TtlSeconds: 120,
+            shouldCache: (val) => Boolean(val && val.status === 200)
+          }
+        );
+
+    res.status(result.status).json(result.body);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -119,15 +146,22 @@ exports.getJobById = async (req, res) => {
 // @access  Public
 exports.incrementJobViews = async (req, res) => {
   try {
+    const jobId = req.params.id;
     const { viewerId } = req.body;
     const finalViewerId = viewerId || req.ip || `visitor_${Date.now()}`;
+    const viewDedupeKey = `jobs:viewed:${jobId}:${finalViewerId}`;
+
+    const cachedViews = await cacheService.get(viewDedupeKey, { l1TtlSeconds: 60 });
+    if (cachedViews !== null) {
+      return res.status(200).json({ success: true, data: { views: cachedViews } });
+    }
 
     // Use $addToSet to guarantee uniqueness at the DB level
     const updatedJob = await Job.findByIdAndUpdate(
-      req.params.id,
+      jobId,
       { $addToSet: { viewedBy: finalViewerId } },
       { new: true }
-    );
+    ).select('viewedBy applications views').lean();
 
     if (!updatedJob) {
       return res.status(404).json({ success: false, message: 'Job not found' });
@@ -139,11 +173,11 @@ exports.incrementJobViews = async (req, res) => {
       updatedJob.views || 0
     );
     if (updatedJob.views !== totalViews) {
-      updatedJob.views = totalViews;
-      await updatedJob.save();
+      await Job.updateOne({ _id: jobId }, { $set: { views: totalViews } });
     }
 
-    res.status(200).json({ success: true, data: { views: updatedJob.views } });
+    await cacheService.set(viewDedupeKey, totalViews, 300, 60);
+    res.status(200).json({ success: true, data: { views: totalViews } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -294,6 +328,17 @@ exports.applyForJob = async (req, res) => {
     job.views = Math.max(job.views || 0, job.viewedBy.length, job.applications);
     await job.save();
 
+    await cacheService.del(
+      'jobs:public:list',
+      `jobs:public:detail:${jobId}`,
+      `employee:apps:${employeeId}`,
+      `employee:check_applied:${employeeId}:${jobId}`,
+      `employee:profile:${employeeId}`,
+      `employer:jobs:${job.employerId}`,
+      `employer:apps:${job.employerId}`,
+      `employer:candidates_dir:${job.employerId}`
+    );
+
     // Background Auto-Sync to Employer's Google Sheet (Real-time without blocking response)
     (async () => {
       try {
@@ -322,9 +367,14 @@ exports.applyForJob = async (req, res) => {
 // @access  Private
 exports.getMyApplications = async (req, res) => {
   try {
-    const applications = await Application.find({ employeeId: req.employee.id })
-      .populate('jobId')
-      .sort({ createdAt: -1 });
+    const applications = await cacheService.getOrSet(
+      `employee:apps:${req.employee.id}`,
+      async () => Application.find({ employeeId: req.employee.id })
+        .populate('jobId')
+        .sort({ createdAt: -1 })
+        .lean(),
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
     res.status(200).json({ success: true, data: applications });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -373,9 +423,13 @@ exports.checkIfApplied = async (req, res) => {
     const jobId = req.params.id;
     const employeeId = req.employee.id;
 
-    const existingApplication = await Application.findOne({ jobId, employeeId })
-      .select('_id status createdAt applicationNumber')
-      .lean();
+    const existingApplication = await cacheService.getOrSet(
+      `employee:check_applied:${employeeId}:${jobId}`,
+      async () => Application.findOne({ jobId, employeeId })
+        .select('_id status createdAt applicationNumber')
+        .lean(),
+      { ttlSeconds: 120, l1TtlSeconds: 120, cacheNull: true }
+    );
 
     return res.status(200).json({
       success: true,

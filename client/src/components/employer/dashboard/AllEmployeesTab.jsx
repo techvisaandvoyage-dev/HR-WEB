@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import CandidateProfileFullScreen from './CandidateProfileFullScreen';
 import { currentLocationOptions, preferredLocationOptions, isEmployeeCurrentLocationMatch, isEmployeePreferredLocationMatch } from '../../../data/preferredLocations';
 import MultiSelectLocationDropdown from '../../common/MultiSelectLocationDropdown';
@@ -86,9 +86,38 @@ const AllEmployeesTab = ({ portalConfig, candidates = [], jobs = [], employerPro
   const [preferredLocationFilter, setPreferredLocationFilter] = useState('');
   const [avatarFailedMap, setAvatarFailedMap] = useState({});
   const [lastUpdateFilter, setLastUpdateFilter] = useState('All');
+  const [serverVerificationStatus, setServerVerificationStatus] = useState(null);
+
+  const verificationStatus = (() => {
+    if (employerProfile?.verification?.status === 'verified') return 'verified';
+    if (serverVerificationStatus && serverVerificationStatus !== 'verified') return serverVerificationStatus;
+    if (employerProfile?.verification?.status) return employerProfile.verification.status;
+    try {
+      const empInfo = JSON.parse(localStorage.getItem('employerInfo') || '{}');
+      if (empInfo?.verification?.status) return empInfo.verification.status;
+    } catch (_) {}
+    return 'unverified';
+  })();
+  const isAccountVerified = verificationStatus === 'verified';
+  const isConsultant = Boolean(employerProfile?.isConsultant === true || (() => {
+    try {
+      const empInfo = JSON.parse(localStorage.getItem('employerInfo') || '{}');
+      return empInfo?.isConsultant === true;
+    } catch (_) {
+      return false;
+    }
+  })());
 
   useEffect(() => {
+    if (!isAccountVerified) {
+      return;
+    }
+
+    let isCancelled = false;
+
     const fetchEmployees = async () => {
+      setLoading(true);
+      setError(null);
       try {
         const token = localStorage.getItem('employerToken');
         if (!token) throw new Error('No employer token found');
@@ -100,20 +129,36 @@ const AllEmployeesTab = ({ portalConfig, candidates = [], jobs = [], employerPro
         });
 
         const data = await res.json();
+        if (isCancelled) return;
+
+        if (res.status === 403 && data?.code === 'EMPLOYER_NOT_VERIFIED') {
+          setEmployees([]);
+          setError(null);
+          setServerVerificationStatus(data.verificationStatus || 'unverified');
+          return;
+        }
+
         if (data.success) {
           setEmployees(data.data);
         } else {
           throw new Error(data.message || 'Failed to fetch employees');
         }
       } catch (err) {
-        setError(err.message);
+        if (!isCancelled) {
+          setError(err.message);
+        }
       } finally {
-        setLoading(false);
+        if (!isCancelled) {
+          setLoading(false);
+        }
       }
     };
 
     fetchEmployees();
-  }, []);
+    return () => {
+      isCancelled = true;
+    };
+  }, [isAccountVerified]);
 
   const industryOptions = [
     'IT & Software', 'Finance & Accounts', 'Healthcare',
@@ -371,6 +416,84 @@ const AllEmployeesTab = ({ portalConfig, candidates = [], jobs = [], employerPro
 
     return true;
   });
+
+  if (!isAccountVerified) {
+    const isPending = verificationStatus === 'pending';
+    const isRejected = verificationStatus === 'rejected';
+    const roleLabel = isConsultant ? 'consultant' : 'employer';
+
+    return (
+      <div className="space-y-6 animate-in fade-in duration-300 pb-10">
+        {/* 1. Header Card */}
+        <div className="bg-white p-5 sm:p-6 rounded-2xl border border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">
+              {portalConfig?.title || 'Candidates'}
+            </h1>
+            <p className="text-gray-500 text-xs mt-1">
+              {portalConfig?.subtitle || 'Browse and discover qualified candidates & talent on the platform.'}
+            </p>
+          </div>
+        </div>
+
+        {/* 2. Verification Required Gate */}
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 sm:p-12 text-center">
+          <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-4 ${
+            isPending
+              ? 'bg-amber-50 text-amber-600 border border-amber-200'
+              : isRejected
+              ? 'bg-red-50 text-red-600 border border-red-200'
+              : 'bg-orange-50 text-orange-600 border border-orange-200'
+          }`}>
+            {isPending ? (
+              <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+            ) : (
+              <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="M12 8v4" />
+                <path d="M12 16h.01" />
+              </svg>
+            )}
+          </div>
+
+          <h2 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">
+            {isPending
+              ? 'Account Verification Under Review'
+              : isRejected
+              ? 'Verification Required to Access Candidates'
+              : 'Verify Your Account to Access Candidates'}
+          </h2>
+
+          <p className="text-sm text-gray-500 max-w-md mx-auto mt-2 leading-relaxed">
+            {isPending
+              ? `Your ${roleLabel} verification is currently under review by our team. Once approved, you will be able to view and connect with candidates.`
+              : isRejected
+              ? `Your ${roleLabel} verification was not approved. Please review the feedback and re-submit your documents to unlock candidate access.`
+              : `Your ${roleLabel} account is not verified yet. Complete verification to browse candidate profiles, view contact details, and message talent.`}
+          </p>
+
+          <div className="mt-6 flex items-center justify-center">
+            <Link
+              to="/employer/company-profile?tab=verification"
+              className={`inline-flex items-center gap-2 px-6 py-3 rounded-full text-sm font-bold text-white transition-colors shadow-xs ${
+                isPending
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-[#059669] hover:bg-[#047857]'
+              }`}
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              <span>{isPending ? 'Check Verification Status' : 'Verify Now'}</span>
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 pb-10">

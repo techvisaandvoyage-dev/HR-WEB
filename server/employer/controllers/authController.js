@@ -411,6 +411,9 @@ exports.login = async (req, res) => {
 
     await Employer.findByIdAndUpdate(employer._id, { lastLogin: new Date() });
 
+    const { scheduleEmployerWarm } = require('../../services/cacheWarmer');
+    scheduleEmployerWarm(employer);
+
     res.json({
       success: true,
       _id: employer.id,
@@ -431,11 +434,19 @@ exports.login = async (req, res) => {
 // @access  Private
 exports.getMe = async (req, res) => {
   try {
-    const employer = await Employer.findById(req.user.id);
-    
+    const cacheService = require('../../services/cacheService');
+    const employer = await cacheService.getOrSet(
+      `employer:me:${req.user.id}`,
+      async () => Employer.findById(req.user.id).select('-password').lean(),
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
+
     if (!employer) {
       return res.status(404).json({ success: false, message: 'Employer not found' });
     }
+
+    const { scheduleEmployerWarm } = require('../../services/cacheWarmer');
+    scheduleEmployerWarm(employer);
 
     res.status(200).json({
       success: true,
@@ -493,6 +504,15 @@ exports.updateProfile = async (req, res) => {
     } catch (syncErr) {
       console.warn('[GoogleSheet] Error triggering live employer sync after profile update:', syncErr.message);
     }
+
+    try {
+      const cacheService = require('../../services/cacheService');
+      await Promise.all([
+        cacheService.del(`employer:me:${employer._id}`, `auth:employer:${employer._id}`, `auth:optional:${employer._id}`),
+        cacheService.delByPrefix('jobs:public:'),
+        cacheService.delByPrefix(`employer:jobs:${employer._id}`),
+      ]);
+    } catch (_) {}
 
     res.status(200).json({
       success: true,
@@ -865,6 +885,9 @@ exports.googleAuth = async (req, res) => {
       await employer.save();
     }
 
+    const { scheduleEmployerWarm } = require('../../services/cacheWarmer');
+    scheduleEmployerWarm(employer);
+
     res.json({
       success: true,
       isNewUser,
@@ -1034,6 +1057,9 @@ exports.verifyLoginOtp = async (req, res) => {
       });
     }
 
+    const { scheduleEmployerWarm } = require('../../services/cacheWarmer');
+    scheduleEmployerWarm(employer);
+
     res.json({
       success: true,
       _id: employer.id,
@@ -1055,22 +1081,33 @@ exports.verifyLoginOtp = async (req, res) => {
 exports.getSecurityStatus = async (req, res) => {
   try {
     const employerId = req.user?._id || req.employer?._id;
-    const employer = await Employer.findById(employerId).select('+password');
-    if (!employer) {
+    const cacheService = require('../../services/cacheService');
+    const payload = await cacheService.getOrSet(
+      `employer:security:${employerId}`,
+      async () => {
+        const employer = await Employer.findById(employerId).select('+password').lean();
+        if (!employer) return null;
+
+        const hasPassword = Boolean(employer.password && employer.password.length > 0);
+        const isGoogleConnected = Boolean(employer.googleId || employer.authProvider === 'google' || !employer.password);
+
+        return {
+          success: true,
+          email: employer.email,
+          fullName: employer.fullName,
+          hasPassword,
+          isGoogleConnected,
+          authProvider: employer.authProvider || (hasPassword ? 'local' : 'google'),
+        };
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
+
+    if (!payload) {
       return res.status(404).json({ success: false, message: 'Employer not found' });
     }
 
-    const hasPassword = Boolean(employer.password && employer.password.length > 0);
-    const isGoogleConnected = Boolean(employer.googleId || employer.authProvider === 'google' || !employer.password);
-
-    res.json({
-      success: true,
-      email: employer.email,
-      fullName: employer.fullName,
-      hasPassword,
-      isGoogleConnected,
-      authProvider: employer.authProvider || (hasPassword ? 'local' : 'google'),
-    });
+    res.json(payload);
   } catch (error) {
     console.error('Employer getSecurityStatus error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
@@ -1096,6 +1133,11 @@ exports.setPassword = async (req, res) => {
 
     employer.password = newPassword;
     await employer.save();
+
+    try {
+      const cacheService = require('../../services/cacheService');
+      await cacheService.del(`employer:security:${employer._id}`, `auth:employer:${employer._id}`);
+    } catch (_) {}
 
     res.json({
       success: true,
@@ -1247,6 +1289,11 @@ exports.changePassword = async (req, res) => {
 
     employer.password = newPassword;
     await employer.save();
+
+    try {
+      const cacheService = require('../../services/cacheService');
+      await cacheService.del(`employer:security:${employer._id}`, `auth:employer:${employer._id}`);
+    } catch (_) {}
 
     res.json({
       success: true,

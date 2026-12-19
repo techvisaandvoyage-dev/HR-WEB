@@ -1,32 +1,45 @@
 const express = require('express');
 const router = express.Router();
 const HomepageConfig = require('../models/HomepageConfig');
+const cacheService = require('../services/cacheService');
 
 // GET homepage configuration
 router.get('/', async (req, res) => {
   try {
-    let config = await HomepageConfig.findOne();
-    if (!config) {
-      config = await HomepageConfig.create({});
-    }
-    const plainConfig = toPlain(config);
+    const plainConfig = await cacheService.getOrSet(
+      'homepage:config',
+      async () => {
+        let config = await HomepageConfig.findOne();
+        if (!config) {
+          config = await HomepageConfig.create({});
+        }
+        const built = toPlain(config);
 
-    // Also include hidePostedByCardGlobally from SiteSettings
-    try {
-      const SiteSettings = require('../models/SiteSettings');
-      const settings = await SiteSettings.findOne();
-      plainConfig.hidePostedByCardGlobally = Boolean(settings?.hidePostedByCardGlobally);
-    } catch (e) {
-      plainConfig.hidePostedByCardGlobally = false;
-    }
+        // Also include hidePostedByCardGlobally from SiteSettings
+        try {
+          const SiteSettings = require('../models/SiteSettings');
+          const settings = await SiteSettings.findOne().lean();
+          built.hidePostedByCardGlobally = Boolean(settings?.hidePostedByCardGlobally);
+        } catch (e) {
+          built.hidePostedByCardGlobally = false;
+        }
 
-    // Include footerLogo from FooterConfig so Homepage -> Upload Logo stays in sync with Footer & Icons
-    try {
-      const FooterConfig = require('../models/FooterConfig');
-      const footerCfg = await FooterConfig.findOne();
-      plainConfig.footerLogo = footerCfg?.footerLogo
-        ? toPlain(footerCfg.footerLogo)
-        : {
+        // Include footerLogo from FooterConfig so Homepage -> Upload Logo stays in sync with Footer & Icons
+        try {
+          const FooterConfig = require('../models/FooterConfig');
+          const footerCfg = await FooterConfig.findOne().lean();
+          built.footerLogo = footerCfg?.footerLogo
+            ? toPlain(footerCfg.footerLogo)
+            : {
+                type: 'same',
+                text: 'sahijob',
+                accentText: '.com',
+                imageUrl: '',
+                altText: 'sahijob.com',
+                height: 34
+              };
+        } catch (e) {
+          built.footerLogo = {
             type: 'same',
             text: 'sahijob',
             accentText: '.com',
@@ -34,21 +47,17 @@ router.get('/', async (req, res) => {
             altText: 'sahijob.com',
             height: 34
           };
-    } catch (e) {
-      plainConfig.footerLogo = {
-        type: 'same',
-        text: 'sahijob',
-        accentText: '.com',
-        imageUrl: '',
-        altText: 'sahijob.com',
-        height: 34
-      };
-    }
+        }
 
-    // Ensure jobMatchBanner is populated from step6 or fallback
-    if (!plainConfig.jobMatchBanner && plainConfig.employerPostJob?.step6) {
-      plainConfig.jobMatchBanner = plainConfig.employerPostJob.step6;
-    }
+        // Ensure jobMatchBanner is populated from step6 or fallback
+        if (!built.jobMatchBanner && built.employerPostJob?.step6) {
+          built.jobMatchBanner = built.employerPostJob.step6;
+        }
+
+        return built;
+      },
+      { ttlSeconds: 300, l1TtlSeconds: 300 }
+    );
 
     res.json({ success: true, data: plainConfig });
   } catch (error) {
@@ -187,6 +196,10 @@ router.put('/', async (req, res) => {
       { $set: updateData },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
+    await Promise.all([
+      cacheService.del('homepage:config', 'footer:config', 'site:settings'),
+      cacheService.delByPrefix('jobs:public:'),
+    ]);
     // Notify already-open employee pages after an admin saves onboarding controls.
     try {
       const { getIO } = require('../socket');

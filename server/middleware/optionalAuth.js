@@ -1,12 +1,13 @@
 const jwt = require('jsonwebtoken');
 const Employee = require('../employee/models/Employee');
 const Employer = require('../employer/models/Employer');
+const cacheService = require('../services/cacheService');
 
 /**
  * Optional Auth Middleware
  * If a valid token is present in Authorization header:
  * - Decodes token
- * - Looks up user in Employee or Employer collection
+ * - Looks up user in L1/Redis auth cache first, then Employee or Employer collection
  * - Attaches req.user and req.userType ('employee' | 'employer' | 'consultant')
  * If no token or token is invalid/expired:
  * - Leaves req.user = null and sets req.userType = 'guest'
@@ -33,19 +34,42 @@ const optionalAuth = async (req, res, next) => {
       return next();
     }
 
-    // 1. Try finding in Employee collection
-    const employee = await Employee.findById(decoded.id).select('name email mobile');
-    if (employee) {
-      req.user = employee;
+    // Reuse already-warmed auth caches first (0ms L1 hit during normal navigation)
+    const cachedEmp = await cacheService.get(`auth:employee:${decoded.id}`, { l1TtlSeconds: 120 });
+    if (cachedEmp) {
+      req.user = cachedEmp;
       req.userType = 'employee';
       return next();
     }
 
-    // 2. Try finding in Employer collection
-    const employer = await Employer.findById(decoded.id).select('fullName email mobile isConsultant');
-    if (employer) {
-      req.user = employer;
-      req.userType = employer.isConsultant ? 'consultant' : 'employer';
+    const cachedEmpr = await cacheService.get(`auth:employer:${decoded.id}`, { l1TtlSeconds: 120 });
+    if (cachedEmpr) {
+      req.user = cachedEmpr;
+      req.userType = cachedEmpr.isConsultant ? 'consultant' : 'employer';
+      return next();
+    }
+
+    const resolved = await cacheService.getOrSet(
+      `auth:optional:${decoded.id}`,
+      async () => {
+        const employee = await Employee.findById(decoded.id).select('name email mobile').lean();
+        if (employee) {
+          employee.id = String(employee._id);
+          return { user: employee, userType: 'employee' };
+        }
+        const employer = await Employer.findById(decoded.id).select('fullName email mobile isConsultant').lean();
+        if (employer) {
+          employer.id = String(employer._id);
+          return { user: employer, userType: employer.isConsultant ? 'consultant' : 'employer' };
+        }
+        return null;
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120, cacheNull: true }
+    );
+
+    if (resolved && resolved.user) {
+      req.user = resolved.user;
+      req.userType = resolved.userType;
       return next();
     }
 

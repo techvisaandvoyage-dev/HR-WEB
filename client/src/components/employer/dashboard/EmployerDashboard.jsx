@@ -11,7 +11,6 @@ import AllEmployeesTab from './AllEmployeesTab';
 import EmployerMessages from '../messages/EmployerMessages';
 import EmployerSettingsTab from './EmployerSettingsTab';
 import EmployerUserMenu from './EmployerUserMenu';
-import SjFooter from '../../sj-home/SjFooter';
 import { socket } from '../../../utils/socket';
 
 const EmployerDashboard = ({ onLogout, jobs, addJob, updateJob, candidates, rawAppsData, updateCandidateStatus, toggleJobStatus }) => {
@@ -362,7 +361,7 @@ const EmployerDashboard = ({ onLogout, jobs, addJob, updateJob, candidates, rawA
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto flex flex-col">
-          <div className="flex-1 px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6 lg:py-8">
+          <div className="flex-1 px-3.5 sm:px-6 lg:px-10 pt-4 sm:pt-6 lg:pt-8 pb-20 min-[860px]:pb-6 lg:pb-8">
             <div className="max-w-[1180px] w-full">
               <Routes>
                 <Route index element={<DashboardOverview portalConfig={portalConfig?.dashboard} employerProfile={employerProfile} jobs={jobs} candidates={candidates} toggleJobStatus={toggleJobStatus} updateJob={updateJob} />} />
@@ -379,9 +378,6 @@ const EmployerDashboard = ({ onLogout, jobs, addJob, updateJob, candidates, rawA
                 <Route path="/settings" element={<EmployerSettingsTab portalConfig={portalConfig?.settings} />} />
               </Routes>
             </div>
-          </div>
-          <div className="pb-16 min-[860px]:pb-0">
-            <SjFooter />
           </div>
         </div>
       </main>

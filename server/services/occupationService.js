@@ -1,5 +1,4 @@
-const queryCache = new Map();
-const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes cache
+const cacheService = require('./cacheService');
 
 // Top common occupational roles for instantaneous zero-latency suggestions
 const COMMON_OCCUPATIONS = [
@@ -40,12 +39,10 @@ const searchEscoOccupations = async (query = '', limit = 20) => {
     };
   }
 
-  const cacheKey = `esco:${cleanQ.toLowerCase()}:${numLimit}`;
-  if (queryCache.has(cacheKey)) {
-    const cached = queryCache.get(cacheKey);
-    if (Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      return cached.data;
-    }
+  const cacheKey = `lookup:occupation:${cleanQ.toLowerCase()}:${numLimit}`;
+  const cached = await cacheService.get(cacheKey, { l1TtlSeconds: 600 });
+  if (cached) {
+    return cached;
   }
 
   const controller = new AbortController();
@@ -87,7 +84,7 @@ const searchEscoOccupations = async (query = '', limit = 20) => {
       data: formatted
     };
 
-    queryCache.set(cacheKey, { timestamp: Date.now(), data: output });
+    await cacheService.set(cacheKey, output, 3600, 600);
     return output;
   } catch (err) {
     clearTimeout(timeoutId);

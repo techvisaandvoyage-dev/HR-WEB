@@ -58,6 +58,10 @@ const ApplicationSchema = new mongoose.Schema({
   }]
 }, { timestamps: true });
 
+ApplicationSchema.index({ employerId: 1, createdAt: -1 });
+ApplicationSchema.index({ employeeId: 1, createdAt: -1 });
+ApplicationSchema.index({ jobId: 1, employeeId: 1 });
+
 // Automatically trigger live Google Sheet sync on Application create/update
 ApplicationSchema.post('save', function () {
   try {

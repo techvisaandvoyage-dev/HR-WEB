@@ -1,4 +1,5 @@
 const Employee = require('../models/Employee');
+const cacheService = require('../../services/cacheService');
 
 // @desc    Get employee profile
 // @route   GET /api/employee/profile
@@ -8,42 +9,53 @@ const getProfile = async (req, res) => {
     if (!req.employee?._id) {
       return res.status(401).json({ message: 'Not authorized, please log in again' });
     }
-    const employee = await Employee.findById(req.employee._id);
+    const profilePayload = await cacheService.getOrSet(
+      `employee:profile:${req.employee._id}`,
+      async () => {
+        const employee = await Employee.findById(req.employee._id).lean();
+        if (!employee) return null;
 
-    if (employee) {
-      const nameParts = (employee.name || '').split(' ');
-      res.json({
-        _id: employee._id,
-        firstName: nameParts[0] || '',
-        lastName: nameParts.slice(1).join(' ') || '',
-        email: employee.email || '',
-        phone: employee.mobile || '',
-        countryCode: employee.countryCode || '+91',
-        brief: employee.brief || '',
-        avatar: employee.avatar || '',
-        designation: employee.designation || '',
-        industry: employee.industry || '',
-        totalExperience: employee.totalExperience || '',
-        noticePeriod: employee.noticePeriod || employee.professionalDetails?.noticePeriod || '',
-        location: employee.location || '',
-        preferredLocation: employee.preferredLocation || '',
-        isFresher: employee.isFresher,
-        qualifications: employee.qualifications || [],
-        experience: employee.experience || [],
-        professionalDetails: employee.professionalDetails || {},
-        resume: employee.resume || '',
-        coverLetter: employee.coverLetter || '',
-        introVideo: employee.introVideo || '',
-        isVideoApproved: Boolean(employee.isVideoApproved),
-        videoApprovalStatus: employee.videoApprovalStatus || (employee.introVideo ? (employee.isVideoApproved ? 'approved' : 'pending') : 'none'),
-        videoUploadedAt: employee.videoUploadedAt || null,
-        videoApprovedAt: employee.videoApprovedAt || null,
-        videoRejectionReason: employee.videoRejectionReason || '',
-        videoVisibility: employee.videoVisibility || 'everyone',
-        isProfilePrivate: employee.isProfilePrivate !== undefined ? Boolean(employee.isProfilePrivate) : true,
-        isOnboardingCompleted: employee.isOnboardingCompleted ?? false,
-        onboardingStep: employee.onboardingStep || 1
-      });
+        const nameParts = (employee.name || '').split(' ');
+        return {
+          _id: employee._id,
+          firstName: nameParts[0] || '',
+          lastName: nameParts.slice(1).join(' ') || '',
+          email: employee.email || '',
+          phone: employee.mobile || '',
+          countryCode: employee.countryCode || '+91',
+          brief: employee.brief || '',
+          avatar: employee.avatar || '',
+          designation: employee.designation || '',
+          industry: employee.industry || '',
+          totalExperience: employee.totalExperience || '',
+          noticePeriod: employee.noticePeriod || employee.professionalDetails?.noticePeriod || '',
+          location: employee.location || '',
+          preferredLocation: employee.preferredLocation || '',
+          isFresher: employee.isFresher,
+          qualifications: employee.qualifications || [],
+          experience: employee.experience || [],
+          professionalDetails: employee.professionalDetails || {},
+          resume: employee.resume || '',
+          coverLetter: employee.coverLetter || '',
+          introVideo: employee.introVideo || '',
+          isVideoApproved: Boolean(employee.isVideoApproved),
+          videoApprovalStatus: employee.videoApprovalStatus || (employee.introVideo ? (employee.isVideoApproved ? 'approved' : 'pending') : 'none'),
+          videoUploadedAt: employee.videoUploadedAt || null,
+          videoApprovedAt: employee.videoApprovedAt || null,
+          videoRejectionReason: employee.videoRejectionReason || '',
+          videoVisibility: employee.videoVisibility || 'everyone',
+          isProfilePrivate: employee.isProfilePrivate !== undefined ? Boolean(employee.isProfilePrivate) : true,
+          isOnboardingCompleted: employee.isOnboardingCompleted ?? false,
+          onboardingStep: employee.onboardingStep || 1
+        };
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
+
+    if (profilePayload) {
+      const { scheduleEmployeeWarm } = require('../../services/cacheWarmer');
+      scheduleEmployeeWarm(req.employee);
+      res.json(profilePayload);
     } else {
       res.status(404).json({ message: 'Employee not found' });
     }
@@ -247,6 +259,12 @@ const updateProfile = async (req, res) => {
       const { triggerLiveCandidateSync } = require('../../services/googleSheetService');
       triggerLiveCandidateSync();
     } catch (_) {}
+
+    await Promise.all([
+      cacheService.del(`employee:profile:${updatedEmployee._id}`, `auth:employee:${updatedEmployee._id}`, `auth:optional:${updatedEmployee._id}`),
+      cacheService.delByPrefix('employer:candidates_dir:'),
+      cacheService.delByPrefix('employer:apps:'),
+    ]);
   } catch (error) {
     console.error('updateProfile error:', error);
     res.status(500).json({ message: error.message || 'Server Error' });

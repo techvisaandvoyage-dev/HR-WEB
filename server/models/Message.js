@@ -36,4 +36,9 @@ const MessageSchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
+MessageSchema.index({ employerId: 1, createdAt: -1 });
+MessageSchema.index({ employerId: 1, senderModel: 1, isRead: 1 });
+MessageSchema.index({ employeeId: 1, senderModel: 1, isRead: 1 });
+MessageSchema.index({ applicationId: 1, createdAt: 1 });
+
 module.exports = mongoose.model('Message', MessageSchema);

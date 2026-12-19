@@ -378,6 +378,9 @@ const loginEmployee = async (req, res) => {
       : Boolean(employee.designation || employee.resume || (employee.qualifications && employee.qualifications.length > 0));
     const currentOnboardingStep = employee.onboardingStep || 1;
 
+    const { scheduleEmployeeWarm } = require('../../services/cacheWarmer');
+    scheduleEmployeeWarm(employee);
+
     res.json({
       success: true,
       _id: employee.id,
@@ -564,6 +567,9 @@ const verifyLoginOtp = async (req, res) => {
       ? Boolean(employee.isOnboardingCompleted) 
       : Boolean(employee.designation || employee.resume || (employee.qualifications && employee.qualifications.length > 0));
     const currentOnboardingStep = employee.onboardingStep || 1;
+
+    const { scheduleEmployeeWarm } = require('../../services/cacheWarmer');
+    scheduleEmployeeWarm(employee);
 
     res.json({
       success: true,
@@ -912,6 +918,9 @@ const googleAuth = async (req, res) => {
     const resolvedFirstName = employee.name ? employee.name.split(' ')[0] : (name ? name.split(' ')[0] : (email ? email.split('@')[0] : ''));
     const resolvedLastName = employee.name && employee.name.split(' ').length > 1 ? employee.name.split(' ').slice(1).join(' ') : (name && name.split(' ').length > 1 ? name.split(' ').slice(1).join(' ') : '');
 
+    const { scheduleEmployeeWarm } = require('../../services/cacheWarmer');
+    scheduleEmployeeWarm(employee);
+
     res.json({
       success: true,
       isNewUser: isNewUser || !isCompleted,
@@ -956,21 +965,32 @@ const googleAuth = async (req, res) => {
 // @access  Private
 const getSecurityStatus = async (req, res) => {
   try {
-    const employee = await Employee.findById(req.employee._id).select('+password');
-    if (!employee) {
+    const cacheService = require('../../services/cacheService');
+    const payload = await cacheService.getOrSet(
+      `employee:security:${req.employee._id}`,
+      async () => {
+        const employee = await Employee.findById(req.employee._id).select('+password').lean();
+        if (!employee) return null;
+
+        const hasPassword = Boolean(employee.password && employee.password.length > 0);
+        const isGoogleConnected = Boolean(employee.googleId || employee.authProvider === 'google' || !employee.password);
+
+        return {
+          success: true,
+          email: employee.email,
+          hasPassword,
+          isGoogleConnected,
+          authProvider: employee.authProvider || (hasPassword ? 'local' : 'google'),
+        };
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
+
+    if (!payload) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const hasPassword = Boolean(employee.password && employee.password.length > 0);
-    const isGoogleConnected = Boolean(employee.googleId || employee.authProvider === 'google' || !employee.password);
-
-    res.json({
-      success: true,
-      email: employee.email,
-      hasPassword,
-      isGoogleConnected,
-      authProvider: employee.authProvider || (hasPassword ? 'local' : 'google'),
-    });
+    res.json(payload);
   } catch (error) {
     console.error('getSecurityStatus error:', error);
     res.status(500).json({ message: 'Server error' });
@@ -995,6 +1015,11 @@ const setPassword = async (req, res) => {
 
     employee.password = newPassword;
     await employee.save();
+
+    try {
+      const cacheService = require('../../services/cacheService');
+      await cacheService.del(`employee:security:${employee._id}`, `auth:employee:${employee._id}`);
+    } catch (_) {}
 
     res.json({
       success: true,
@@ -1140,6 +1165,11 @@ const changePassword = async (req, res) => {
 
     employee.password = newPassword;
     await employee.save();
+
+    try {
+      const cacheService = require('../../services/cacheService');
+      await cacheService.del(`employee:security:${employee._id}`, `auth:employee:${employee._id}`);
+    } catch (_) {}
 
     res.json({
       success: true,

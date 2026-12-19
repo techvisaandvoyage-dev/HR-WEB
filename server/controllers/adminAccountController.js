@@ -27,6 +27,7 @@ const validateTarget = (req, res) => {
 
 const getBlockedAccounts = async (req, res) => {
   try {
+    const cacheService = require('../services/cacheService');
     const role = typeof req.query.role === 'string' ? req.query.role : 'all';
     const source = typeof req.query.source === 'string' ? req.query.source : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -39,79 +40,89 @@ const getBlockedAccounts = async (req, res) => {
 
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
-    const sourceFilter = source === 'auto'
-      ? 'system'
-      : source === 'manual'
-        ? { $ne: 'system' }
-        : { $exists: true };
-    const roles = role === 'all' ? VALID_ROLES : [role];
-    const searchRegex = search ? new RegExp(escapeRegex(search), 'i') : null;
+    const cacheKey = `admin:blocked:${JSON.stringify({ role, source, search, page, limit })}`;
 
-    const [allCounts, matchingAccounts] = await Promise.all([
-      Promise.all([
-        Employee.countDocuments({ 'account.status': 'blocked' }),
-        Employer.countDocuments({ 'account.status': 'blocked' }),
-        Employer.countDocuments({ 'account.status': 'blocked', isConsultant: true }),
-        Employee.countDocuments({ 'account.status': 'blocked', 'account.blockedBy': 'system' }),
-        Employer.countDocuments({ 'account.status': 'blocked', 'account.blockedBy': 'system' })
-      ]),
-      Promise.all(roles.map(async (accountRole) => {
-        const Model = getUserModel(accountRole);
-        const query = {
-          ...getRoleFilter(accountRole),
-          'account.status': 'blocked',
-          'account.blockedBy': sourceFilter
+    const payload = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const sourceFilter = source === 'auto'
+          ? 'system'
+          : source === 'manual'
+            ? { $ne: 'system' }
+            : { $exists: true };
+        const roles = role === 'all' ? VALID_ROLES : [role];
+        const searchRegex = search ? new RegExp(escapeRegex(search), 'i') : null;
+
+        const [allCounts, matchingAccounts] = await Promise.all([
+          Promise.all([
+            Employee.countDocuments({ 'account.status': 'blocked' }),
+            Employer.countDocuments({ 'account.status': 'blocked' }),
+            Employer.countDocuments({ 'account.status': 'blocked', isConsultant: true }),
+            Employee.countDocuments({ 'account.status': 'blocked', 'account.blockedBy': 'system' }),
+            Employer.countDocuments({ 'account.status': 'blocked', 'account.blockedBy': 'system' })
+          ]),
+          Promise.all(roles.map(async (accountRole) => {
+            const Model = getUserModel(accountRole);
+            const query = {
+              ...getRoleFilter(accountRole),
+              'account.status': 'blocked',
+              'account.blockedBy': sourceFilter
+            };
+            if (searchRegex) {
+              query.$or = accountRole === 'candidate'
+                ? [{ name: searchRegex }, { email: searchRegex }, { mobile: searchRegex }]
+                : [{ fullName: searchRegex }, { email: searchRegex }, { mobile: searchRegex }];
+            }
+            const users = await Model.find(query)
+              .select('name fullName email mobile account')
+              .sort({ 'account.blockedAt': -1 })
+              .lean();
+            return users.map((user) => ({
+              _id: user._id,
+              name: user.name || user.fullName || 'Account',
+              email: user.email,
+              phone: user.mobile || '',
+              role: accountRole,
+              blockReason: user.account?.blockReason || '',
+              blockedBy: user.account?.blockedBy || 'admin',
+              blockedByName: user.account?.blockedByEmail || 'Admin',
+              source: user.account?.blockedBy === 'system' ? 'auto' : 'manual',
+              blockedAt: user.account?.blockedAt || null
+            }));
+          }))
+        ]);
+
+        const auto = allCounts[3] + allCounts[4];
+        const total = allCounts[0] + allCounts[1];
+        const rows = matchingAccounts.flat().sort(
+          (a, b) => new Date(b.blockedAt || 0) - new Date(a.blockedAt || 0)
+        );
+        const totalRecords = rows.length;
+
+        return {
+          success: true,
+          data: rows.slice((page - 1) * limit, page * limit),
+          count: totalRecords,
+          pagination: {
+            page,
+            limit,
+            totalPages: Math.ceil(totalRecords / limit) || 1,
+            totalRecords
+          },
+          counts: {
+            total,
+            auto,
+            manual: total - auto,
+            candidates: allCounts[0],
+            employers: allCounts[1] - allCounts[2],
+            consultants: allCounts[2]
+          }
         };
-        if (searchRegex) {
-          query.$or = accountRole === 'candidate'
-            ? [{ name: searchRegex }, { email: searchRegex }, { mobile: searchRegex }]
-            : [{ fullName: searchRegex }, { email: searchRegex }, { mobile: searchRegex }];
-        }
-        const users = await Model.find(query)
-          .select('name fullName email mobile account')
-          .sort({ 'account.blockedAt': -1 })
-          .lean();
-        return users.map((user) => ({
-          _id: user._id,
-          name: user.name || user.fullName || 'Account',
-          email: user.email,
-          phone: user.mobile || '',
-          role: accountRole,
-          blockReason: user.account?.blockReason || '',
-          blockedBy: user.account?.blockedBy || 'admin',
-          blockedByName: user.account?.blockedByEmail || 'Admin',
-          source: user.account?.blockedBy === 'system' ? 'auto' : 'manual',
-          blockedAt: user.account?.blockedAt || null
-        }));
-      }))
-    ]);
-
-    const auto = allCounts[3] + allCounts[4];
-    const total = allCounts[0] + allCounts[1];
-    const rows = matchingAccounts.flat().sort(
-      (a, b) => new Date(b.blockedAt || 0) - new Date(a.blockedAt || 0)
-    );
-    const totalRecords = rows.length;
-
-    return res.json({
-      success: true,
-      data: rows.slice((page - 1) * limit, page * limit),
-      count: totalRecords,
-      pagination: {
-        page,
-        limit,
-        totalPages: Math.ceil(totalRecords / limit) || 1,
-        totalRecords
       },
-      counts: {
-        total,
-        auto,
-        manual: total - auto,
-        candidates: allCounts[0],
-        employers: allCounts[1] - allCounts[2],
-        consultants: allCounts[2]
-      }
-    });
+      { ttlSeconds: 30, l1TtlSeconds: 10 }
+    );
+
+    return res.json(payload);
   } catch (error) {
     console.error('[AdminAccounts] Failed to list blocked accounts:', error);
     return res.status(500).json({ success: false, message: 'Failed to load blocked accounts.' });
@@ -189,6 +200,15 @@ const updateAccountStatus = async (req, res) => {
       console.error('[AdminAccounts] Account status updated but security event failed:', error);
     }
 
+    try {
+      const cacheService = require('../services/cacheService');
+      const authKey = role === 'candidate' ? `auth:employee:${updatedUser._id}` : `auth:employer:${updatedUser._id}`;
+      await Promise.all([
+        cacheService.del(authKey),
+        cacheService.delByPrefix('admin:'),
+      ]);
+    } catch (_) {}
+
     return res.json({
       success: true,
       message: eventType === 'MANUAL_BLOCK' ? 'Account blocked successfully.' : 'Account unblocked successfully.',
@@ -208,34 +228,45 @@ const updateAccountStatus = async (req, res) => {
 
 const getSecurityEvents = async (req, res) => {
   try {
+    const cacheService = require('../services/cacheService');
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
-    const [events, total] = await Promise.all([
-      SecurityEvent.find()
-        .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
-      SecurityEvent.countDocuments()
-    ]);
+    const cacheKey = `admin:sec_events:${page}:${limit}`;
 
-    const data = await Promise.all(events.map(async (event) => {
-      const Model = event.role === 'candidate' ? Employee : Employer;
-      const user = event.userId
-        ? await Model.findById(event.userId).select('name fullName email').lean()
-        : null;
-      return {
-        ...event,
-        userName: user?.name || user?.fullName || 'Unknown account',
-        email: user?.email || ''
-      };
-    }));
+    const payload = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const [events, total] = await Promise.all([
+          SecurityEvent.find()
+            .sort({ createdAt: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .lean(),
+          SecurityEvent.countDocuments()
+        ]);
 
-    return res.json({
-      success: true,
-      data,
-      pagination: { page, limit, totalRecords: total, totalPages: Math.ceil(total / limit) || 1 }
-    });
+        const data = await Promise.all(events.map(async (event) => {
+          const Model = event.role === 'candidate' ? Employee : Employer;
+          const user = event.userId
+            ? await Model.findById(event.userId).select('name fullName email').lean()
+            : null;
+          return {
+            ...event,
+            userName: user?.name || user?.fullName || 'Unknown account',
+            email: user?.email || ''
+          };
+        }));
+
+        return {
+          success: true,
+          data,
+          pagination: { page, limit, totalRecords: total, totalPages: Math.ceil(total / limit) || 1 }
+        };
+      },
+      { ttlSeconds: 30, l1TtlSeconds: 10 }
+    );
+
+    return res.json(payload);
   } catch (error) {
     console.error('[AdminAccounts] Failed to load security events:', error);
     return res.status(500).json({ success: false, message: 'Failed to load security events.' });

@@ -7,6 +7,7 @@ const {
   sendVerificationStatusEmail 
 } = require('../services/verificationNotificationService');
 const { DOC_TYPE_LABELS } = require('./verificationController');
+const cacheService = require('../services/cacheService');
 
 const UPLOAD_DIR = path.join(__dirname, '../uploads/verification_docs');
 
@@ -18,110 +19,100 @@ const UPLOAD_DIR = path.join(__dirname, '../uploads/verification_docs');
 exports.getAdminVerifications = async (req, res) => {
   try {
     const { status, type, search, page = 1, limit = 20 } = req.query;
+    const cacheKey = `admin:verifications:${JSON.stringify({ status, type, search, page, limit })}`;
 
-    const filter = {};
-
-    // Filter by verification status
-    if (status && status !== 'All') {
-      filter['verification.status'] = status.toLowerCase();
-    }
-
-    // Filter by type (employer or consultant)
-    if (type && type !== 'All') {
-      if (type === 'consultant') {
-        filter.isConsultant = true;
-      } else if (type === 'employer' || type === 'company') {
-        filter.isConsultant = { $ne: true };
-      }
-    }
-
-    // Search by companyName, fullName, or email
-    if (search && search.trim()) {
-      const s = search.trim();
-      filter.$or = [
-        { companyName: { $regex: s, $options: 'i' } },
-        { fullName: { $regex: s, $options: 'i' } },
-        { email: { $regex: s, $options: 'i' } },
-        { mobile: { $regex: s, $options: 'i' } }
-      ];
-    }
-
-    const pageNum = Math.max(1, parseInt(page, 10));
-    const pageLimit = Math.max(1, parseInt(limit, 10));
-    const skip = (pageNum - 1) * pageLimit;
-
-    // Run query and counts in parallel
-    const [employers, totalMatching, statsCounts] = await Promise.all([
-      Employer.find(filter)
-        .select('employerId fullName email mobile companyName companyLogo isConsultant createdAt verification')
-        .sort({ 'verification.submittedAt': -1, updatedAt: -1, createdAt: -1 })
-        .skip(skip)
-        .limit(pageLimit)
-        .lean(),
-      Employer.countDocuments(filter),
-      Employer.aggregate([
-        {
-          $group: {
-            _id: { $ifNull: ['$verification.status', 'unverified'] },
-            count: { $sum: 1 }
-          }
+    const payload = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const filter = {};
+        if (status && status !== 'All') filter['verification.status'] = status.toLowerCase();
+        if (type && type !== 'All') {
+          if (type === 'consultant') filter.isConsultant = true;
+          else if (type === 'employer' || type === 'company') filter.isConsultant = { $ne: true };
         }
-      ])
-    ]);
-
-    const counts = {
-      all: 0,
-      unverified: 0,
-      pending: 0,
-      verified: 0,
-      rejected: 0
-    };
-
-    statsCounts.forEach(sc => {
-      const st = (sc._id || 'unverified').toLowerCase();
-      if (counts[st] !== undefined) counts[st] = sc.count;
-      counts.all += sc.count;
-    });
-
-    const enrichedEmployers = employers.map(emp => {
-      const verif = emp.verification || { status: 'unverified', documents: [] };
-      const docs = Array.isArray(verif.documents) ? verif.documents : [];
-      return {
-        _id: emp._id,
-        employerId: emp.employerId,
-        fullName: emp.fullName,
-        email: emp.email,
-        mobile: emp.mobile,
-        companyName: emp.companyName || emp.fullName,
-        companyLogo: emp.companyLogo,
-        isConsultant: Boolean(emp.isConsultant),
-        registeredAt: emp.createdAt,
-        verificationStatus: verif.status || 'unverified',
-        submittedAt: verif.submittedAt || null,
-        reviewedAt: verif.reviewedAt || null,
-        rejectionReason: verif.rejectionReason || '',
-        documentsCount: docs.length,
-        hasTaxDoc: docs.some(d => d.category === 'tax'),
-        hasIncorporationDoc: docs.some(d => d.category === 'incorporation'),
-        documentsSummary: {
-          tax: docs.filter(d => d.category === 'tax').map(d => DOC_TYPE_LABELS[d.docType] || d.docType),
-          incorporation: docs.filter(d => d.category === 'incorporation').map(d => DOC_TYPE_LABELS[d.docType] || d.docType),
-          additional: docs.filter(d => d.category !== 'tax' && d.category !== 'incorporation').map(d => DOC_TYPE_LABELS[d.docType] || d.docType)
+        if (search && search.trim()) {
+          const s = search.trim();
+          filter.$or = [
+            { companyName: { $regex: s, $options: 'i' } },
+            { fullName: { $regex: s, $options: 'i' } },
+            { email: { $regex: s, $options: 'i' } },
+            { mobile: { $regex: s, $options: 'i' } }
+          ];
         }
-      };
-    });
 
-    res.json({
-      success: true,
-      data: enrichedEmployers,
-      pagination: {
-        total: totalMatching,
-        page: pageNum,
-        limit: pageLimit,
-        pages: Math.ceil(totalMatching / pageLimit)
+        const pageNum = Math.max(1, parseInt(page, 10));
+        const pageLimit = Math.max(1, parseInt(limit, 10));
+        const skip = (pageNum - 1) * pageLimit;
+
+        const [employers, totalMatching, statsCounts] = await Promise.all([
+          Employer.find(filter)
+            .select('employerId fullName email mobile companyName companyLogo isConsultant createdAt verification')
+            .sort({ 'verification.submittedAt': -1, updatedAt: -1, createdAt: -1 })
+            .skip(skip)
+            .limit(pageLimit)
+            .lean(),
+          Employer.countDocuments(filter),
+          Employer.aggregate([
+            {
+              $group: {
+                _id: { $ifNull: ['$verification.status', 'unverified'] },
+                count: { $sum: 1 }
+              }
+            }
+          ])
+        ]);
+
+        const counts = { all: 0, unverified: 0, pending: 0, verified: 0, rejected: 0 };
+        statsCounts.forEach(sc => {
+          const st = (sc._id || 'unverified').toLowerCase();
+          if (counts[st] !== undefined) counts[st] = sc.count;
+          counts.all += sc.count;
+        });
+
+        const enrichedEmployers = employers.map(emp => {
+          const verif = emp.verification || { status: 'unverified', documents: [] };
+          const docs = Array.isArray(verif.documents) ? verif.documents : [];
+          return {
+            _id: emp._id,
+            employerId: emp.employerId,
+            fullName: emp.fullName,
+            email: emp.email,
+            mobile: emp.mobile,
+            companyName: emp.companyName || emp.fullName,
+            companyLogo: emp.companyLogo,
+            isConsultant: Boolean(emp.isConsultant),
+            registeredAt: emp.createdAt,
+            verificationStatus: verif.status || 'unverified',
+            submittedAt: verif.submittedAt || null,
+            reviewedAt: verif.reviewedAt || null,
+            rejectionReason: verif.rejectionReason || '',
+            documentsCount: docs.length,
+            hasTaxDoc: docs.some(d => d.category === 'tax'),
+            hasIncorporationDoc: docs.some(d => d.category === 'incorporation'),
+            documentsSummary: {
+              tax: docs.filter(d => d.category === 'tax').map(d => DOC_TYPE_LABELS[d.docType] || d.docType),
+              incorporation: docs.filter(d => d.category === 'incorporation').map(d => DOC_TYPE_LABELS[d.docType] || d.docType),
+              additional: docs.filter(d => d.category !== 'tax' && d.category !== 'incorporation').map(d => DOC_TYPE_LABELS[d.docType] || d.docType)
+            }
+          };
+        });
+
+        return {
+          success: true,
+          data: enrichedEmployers,
+          pagination: {
+            total: totalMatching,
+            page: pageNum,
+            limit: pageLimit,
+            pages: Math.ceil(totalMatching / pageLimit)
+          },
+          counts
+        };
       },
-      counts
-    });
+      { ttlSeconds: 30, l1TtlSeconds: 10 }
+    );
+
+    res.json(payload);
   } catch (err) {
     console.error('getAdminVerifications error:', err);
     res.status(500).json({ success: false, message: 'Server error retrieving verifications' });
@@ -237,6 +228,15 @@ exports.approveVerification = async (req, res) => {
       console.warn('[AdminVerification] Synchronous mail error:', mailErr.message);
     }
 
+    try {
+      await Promise.all([
+        cacheService.del(`auth:employer:${employer._id}`, `employer:me:${employer._id}`, `employer:verif_status:${employer._id}`),
+        cacheService.delByPrefix('jobs:public:'),
+        cacheService.delByPrefix(`employer:jobs:${employer._id}`),
+        cacheService.delByPrefix('admin:'),
+      ]);
+    } catch (_) {}
+
     res.json({
       success: true,
       message: `Account verification for "${employer.companyName || employer.fullName}" has been approved!`,
@@ -290,6 +290,15 @@ exports.rejectVerification = async (req, res) => {
       console.warn('[AdminVerification] Synchronous mail error:', mailErr.message);
     }
 
+    try {
+      await Promise.all([
+        cacheService.del(`auth:employer:${employer._id}`, `employer:me:${employer._id}`, `employer:verif_status:${employer._id}`),
+        cacheService.delByPrefix('jobs:public:'),
+        cacheService.delByPrefix(`employer:jobs:${employer._id}`),
+        cacheService.delByPrefix('admin:'),
+      ]);
+    } catch (_) {}
+
     res.json({
       success: true,
       message: `Verification rejected with feedback for "${employer.companyName || employer.fullName}"`,
@@ -323,6 +332,15 @@ exports.unverifyVerification = async (req, res) => {
     if (!employer) {
       return res.status(404).json({ success: false, message: 'Employer not found' });
     }
+
+    try {
+      await Promise.all([
+        cacheService.del(`auth:employer:${employer._id}`, `employer:me:${employer._id}`, `employer:verif_status:${employer._id}`),
+        cacheService.delByPrefix('jobs:public:'),
+        cacheService.delByPrefix(`employer:jobs:${employer._id}`),
+        cacheService.delByPrefix('admin:'),
+      ]);
+    } catch (_) {}
 
     res.json({
       success: true,

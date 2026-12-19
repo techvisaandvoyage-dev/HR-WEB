@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const Employer = require('../employer/models/Employer');
 const { notifyAdminOnDocumentSubmission } = require('../services/verificationNotificationService');
+const cacheService = require('../services/cacheService');
 
 // Document types mapping per category
 const VERIFICATION_DOC_TYPES = {
@@ -100,47 +101,59 @@ if (!fs.existsSync(UPLOAD_DIR)) {
  */
 exports.getVerificationStatus = async (req, res) => {
   try {
-    const employer = await Employer.findById(req.user.id).select('verification companyName fullName email isConsultant');
-    if (!employer) {
+    const payload = await cacheService.getOrSet(
+      `employer:verif_status:${req.user.id}`,
+      async () => {
+        const employer = await Employer.findById(req.user.id)
+          .select('verification companyName fullName email isConsultant')
+          .lean();
+        if (!employer) return null;
+
+        const verification = employer.verification || {
+          status: 'unverified',
+          documents: []
+        };
+
+        const documents = Array.isArray(verification.documents) ? verification.documents : [];
+        const taxDocs = documents.filter(d => d.category === 'tax');
+        const incorporationDocs = documents.filter(d => d.category === 'incorporation');
+
+        const counts = {
+          tax: taxDocs.length,
+          incorporation: incorporationDocs.length,
+          address: documents.filter(d => d.category === 'address').length,
+          authorized_signatory: documents.filter(d => d.category === 'authorized_signatory').length,
+          license: documents.filter(d => d.category === 'license').length,
+          other: documents.filter(d => d.category === 'other').length,
+          total: documents.length
+        };
+
+        const hasTaxDoc = counts.tax > 0;
+        const hasIncorporationDoc = counts.incorporation > 0;
+        const currentStatus = verification.status || 'unverified';
+        const canSubmit = hasTaxDoc && hasIncorporationDoc && (currentStatus === 'unverified' || currentStatus === 'rejected');
+
+        return {
+          success: true,
+          status: currentStatus,
+          verification,
+          counts,
+          hasTaxDoc,
+          hasIncorporationDoc,
+          canSubmit,
+          rejectionReason: verification.rejectionReason || '',
+          isConsultant: Boolean(employer.isConsultant),
+          docTypeLabels: DOC_TYPE_LABELS
+        };
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
+
+    if (!payload) {
       return res.status(404).json({ success: false, message: 'Employer account not found' });
     }
 
-    const verification = employer.verification || {
-      status: 'unverified',
-      documents: []
-    };
-
-    const documents = Array.isArray(verification.documents) ? verification.documents : [];
-    const taxDocs = documents.filter(d => d.category === 'tax');
-    const incorporationDocs = documents.filter(d => d.category === 'incorporation');
-
-    const counts = {
-      tax: taxDocs.length,
-      incorporation: incorporationDocs.length,
-      address: documents.filter(d => d.category === 'address').length,
-      authorized_signatory: documents.filter(d => d.category === 'authorized_signatory').length,
-      license: documents.filter(d => d.category === 'license').length,
-      other: documents.filter(d => d.category === 'other').length,
-      total: documents.length
-    };
-
-    const hasTaxDoc = counts.tax > 0;
-    const hasIncorporationDoc = counts.incorporation > 0;
-    const currentStatus = verification.status || 'unverified';
-    const canSubmit = hasTaxDoc && hasIncorporationDoc && (currentStatus === 'unverified' || currentStatus === 'rejected');
-
-    res.json({
-      success: true,
-      status: currentStatus,
-      verification,
-      counts,
-      hasTaxDoc,
-      hasIncorporationDoc,
-      canSubmit,
-      rejectionReason: verification.rejectionReason || '',
-      isConsultant: Boolean(employer.isConsultant),
-      docTypeLabels: DOC_TYPE_LABELS
-    });
+    res.json(payload);
   } catch (err) {
     console.error('getVerificationStatus error:', err);
     res.status(500).json({ success: false, message: 'Server error retrieving verification status' });
@@ -261,6 +274,10 @@ exports.uploadVerificationDocument = async (req, res) => {
     employer.verification.documents.push(docRecord);
 
     await employer.save();
+    await Promise.all([
+      cacheService.del(`employer:verif_status:${employer._id}`, `employer:me:${employer._id}`, `auth:employer:${employer._id}`),
+      cacheService.delByPrefix('admin:verifications:'),
+    ]);
 
     res.status(201).json({
       success: true,
@@ -315,6 +332,10 @@ exports.deleteVerificationDocument = async (req, res) => {
     }
 
     await employer.save();
+    await Promise.all([
+      cacheService.del(`employer:verif_status:${employer._id}`, `employer:me:${employer._id}`, `auth:employer:${employer._id}`),
+      cacheService.delByPrefix('admin:verifications:'),
+    ]);
 
     res.json({
       success: true,
@@ -404,6 +425,11 @@ exports.submitVerification = async (req, res) => {
     employer.verification.rejectionReason = ''; // Clear previous rejection reason
 
     await employer.save();
+    await Promise.all([
+      cacheService.del(`employer:verif_status:${employer._id}`, `employer:me:${employer._id}`, `auth:employer:${employer._id}`),
+      cacheService.delByPrefix(`employer:jobs:${employer._id}`),
+      cacheService.delByPrefix('admin:verifications:'),
+    ]);
 
     // Notify admin via email asynchronously
     notifyAdminOnDocumentSubmission(employer).catch(e => {
@@ -480,6 +506,11 @@ exports.cancelSubmission = async (req, res) => {
     if (employer.verification?.status === 'pending') {
       employer.verification.status = 'unverified';
       await employer.save();
+      await Promise.all([
+        cacheService.del(`employer:verif_status:${employer._id}`, `employer:me:${employer._id}`, `auth:employer:${employer._id}`),
+        cacheService.delByPrefix(`employer:jobs:${employer._id}`),
+        cacheService.delByPrefix('admin:verifications:'),
+      ]);
     }
 
     res.json({

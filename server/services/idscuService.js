@@ -3,19 +3,7 @@
  * Documentation: https://idscu.org/api
  */
 
-// Simple in-memory TTL cache for search queries
-const searchCache = new Map();
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache
-
-// Clean expired cache entries every 10 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of searchCache.entries()) {
-    if (now - entry.timestamp > CACHE_TTL_MS) {
-      searchCache.delete(key);
-    }
-  }
-}, 10 * 60 * 1000);
+const cacheService = require('./cacheService');
 
 const getBaseUrl = () => {
   return process.env.IDSCU_BASE_URL || 'https://idscu.org/api/v1';
@@ -61,12 +49,12 @@ const searchInstitutions = async (params = {}) => {
   if (cursor && typeof cursor === 'string' && cursor.trim()) searchParams.set('cursor', cursor.trim());
 
   const queryString = searchParams.toString();
-  const cacheKey = `search:${queryString}`;
+  const cacheKey = `lookup:idscu:search:${queryString}`;
 
-  // Check cache
-  const cached = searchCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
-    return cached.data;
+  // Check L1 + L2 Redis cache
+  const cached = await cacheService.get(cacheKey, { l1TtlSeconds: 300 });
+  if (cached) {
+    return cached;
   }
 
   const baseUrl = getBaseUrl();
@@ -112,11 +100,8 @@ const searchInstitutions = async (params = {}) => {
       filters: rawData.filters || {}
     };
 
-    // Cache result
-    searchCache.set(cacheKey, {
-      timestamp: Date.now(),
-      data: formattedResponse
-    });
+    // Cache result in L1 + L2 Redis
+    await cacheService.set(cacheKey, formattedResponse, 1800, 300);
 
     return formattedResponse;
   } catch (error) {
@@ -145,10 +130,10 @@ const searchInstitutions = async (params = {}) => {
  * Get metadata release counts from IDSCU
  */
 const getMetadata = async () => {
-  const cacheKey = 'meta:release';
-  const cached = searchCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < 30 * 60 * 1000)) { // 30 min cache for meta
-    return cached.data;
+  const cacheKey = 'lookup:idscu:meta:release';
+  const cached = await cacheService.get(cacheKey, { l1TtlSeconds: 600 });
+  if (cached) {
+    return cached;
   }
 
   const baseUrl = getBaseUrl();
@@ -166,7 +151,7 @@ const getMetadata = async () => {
     const metaData = await res.json();
     const result = { success: true, data: metaData };
 
-    searchCache.set(cacheKey, { timestamp: Date.now(), data: result });
+    await cacheService.set(cacheKey, result, 3600, 600);
     return result;
   } catch (err) {
     clearTimeout(timeoutId);

@@ -1,39 +1,32 @@
 const SiteSettings = require('../models/SiteSettings');
 const Job = require('../models/Job');
 const Page = require('../models/Page');
-
-// In-memory cache for ultra-fast response without hitting MongoDB on every public request
-let cachedSeo = null;
-let cacheExpiry = 0;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const cacheService = require('./cacheService');
 
 /**
- * Get cached or fresh SEO settings
+ * Get cached or fresh SEO settings (L1 + L2 Redis)
  */
 async function getSeoSettings() {
-  const now = Date.now();
-  if (cachedSeo && now < cacheExpiry) {
-    return cachedSeo;
-  }
-
   try {
-    const settings = await SiteSettings.findOne().lean();
-    const seo = settings?.seo || {};
-    cachedSeo = seo;
-    cacheExpiry = now + CACHE_TTL_MS;
-    return seo;
+    return await cacheService.getOrSet(
+      'seo:settings',
+      async () => {
+        const settings = await SiteSettings.findOne().lean();
+        return settings?.seo || {};
+      },
+      { ttlSeconds: 300, l1TtlSeconds: 120 }
+    );
   } catch (err) {
     console.error('[SEO Service] Error loading SEO settings from DB:', err.message);
-    return cachedSeo || {};
+    return {};
   }
 }
 
 /**
- * Invalidate in-memory SEO cache (called when Admin saves settings)
+ * Invalidate SEO cache (called when Admin saves settings or jobs/pages change)
  */
 function invalidateSeoCache() {
-  cachedSeo = null;
-  cacheExpiry = 0;
+  return cacheService.delByPrefix('seo:').catch(() => {});
 }
 
 /**
@@ -70,94 +63,103 @@ function escapeXml(unsafe = '') {
  * Dynamically generate XML sitemap covering homepage, active jobs, static pages, and categories
  */
 async function generateSitemapXml() {
-  const seo = await getSeoSettings();
-  const rawBase = seo.canonicalUrl || 'https://sahijob.com';
-  const baseUrl = rawBase.replace(/\/+$/, '');
+  return cacheService.getOrSet(
+    'seo:sitemap_xml',
+    async () => {
+      const seo = await getSeoSettings();
+      const rawBase = seo.canonicalUrl || 'https://sahijob.com';
+      const baseUrl = rawBase.replace(/\/+$/, '');
 
-  // 1. Homepage
-  const urls = [
-    {
-      loc: `${baseUrl}/`,
-      lastmod: new Date().toISOString().slice(0, 10),
-      changefreq: 'daily',
-      priority: '1.0'
-    }
-  ];
+      // 1. Homepage
+      const urls = [
+        {
+          loc: `${baseUrl}/`,
+          lastmod: new Date().toISOString().slice(0, 10),
+          changefreq: 'daily',
+          priority: '1.0'
+        }
+      ];
 
-  // 2. Active Jobs (skip closed jobs and noindex overrides)
-  try {
-    const activeJobs = await Job.find({ status: 'Active' })
-      .select('_id title location company updatedAt createdAt seo details')
-      .lean();
+      // 2. Active Jobs (skip closed jobs and noindex overrides)
+      try {
+        const activeJobs = await Job.find({ status: 'Active' })
+          .select('_id title location company updatedAt createdAt seo details')
+          .lean();
 
-    for (const job of activeJobs) {
-      if (job.seo?.noindex) continue;
-      const jobUrl = `${baseUrl}/job/${job._id}`;
-      const lastmodDate = (job.updatedAt || job.createdAt || new Date()).toISOString().slice(0, 10);
-      urls.push({
-        loc: jobUrl,
-        lastmod: lastmodDate,
-        changefreq: 'weekly',
-        priority: '0.8'
-      });
-    }
-  } catch (err) {
-    console.warn('[SEO Sitemap] Error fetching jobs for sitemap:', err.message);
-  }
+        for (const job of activeJobs) {
+          if (job.seo?.noindex) continue;
+          const jobUrl = `${baseUrl}/job/${job._id}`;
+          const lastmodDate = (job.updatedAt || job.createdAt || new Date()).toISOString().slice(0, 10);
+          urls.push({
+            loc: jobUrl,
+            lastmod: lastmodDate,
+            changefreq: 'weekly',
+            priority: '0.8'
+          });
+        }
+      } catch (err) {
+        console.warn('[SEO Sitemap] Error fetching jobs for sitemap:', err.message);
+      }
 
-  // 3. Published Static Pages
-  try {
-    const pages = await Page.find({ status: 'Published' })
-      .select('slug updatedAt noindex')
-      .lean();
+      // 3. Published Static Pages
+      try {
+        const pages = await Page.find({ status: 'Published' })
+          .select('slug updatedAt noindex')
+          .lean();
 
-    for (const p of pages) {
-      if (p.noindex || !p.slug) continue;
-      const pageUrl = `${baseUrl}/page/${encodeURIComponent(p.slug)}`;
-      const lastmodDate = (p.updatedAt || new Date()).toISOString().slice(0, 10);
-      urls.push({
-        loc: pageUrl,
-        lastmod: lastmodDate,
-        changefreq: 'monthly',
-        priority: '0.6'
-      });
-    }
-  } catch (err) {
-    console.warn('[SEO Sitemap] Error fetching pages for sitemap:', err.message);
-  }
+        for (const p of pages) {
+          if (p.noindex || !p.slug) continue;
+          const pageUrl = `${baseUrl}/page/${encodeURIComponent(p.slug)}`;
+          const lastmodDate = (p.updatedAt || new Date()).toISOString().slice(0, 10);
+          urls.push({
+            loc: pageUrl,
+            lastmod: lastmodDate,
+            changefreq: 'monthly',
+            priority: '0.6'
+          });
+        }
+      } catch (err) {
+        console.warn('[SEO Sitemap] Error fetching pages for sitemap:', err.message);
+      }
 
-  // Generate XML structure
-  let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
-  xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
-  for (const item of urls) {
-    xml += '  <url>\n';
-    xml += `    <loc>${escapeXml(item.loc)}</loc>\n`;
-    xml += `    <lastmod>${escapeXml(item.lastmod)}</lastmod>\n`;
-    xml += `    <changefreq>${escapeXml(item.changefreq)}</changefreq>\n`;
-    xml += `    <priority>${escapeXml(item.priority)}</priority>\n`;
-    xml += '  </url>\n';
-  }
-  xml += '</urlset>';
+      // Generate XML structure
+      let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
+      xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';
+      for (const item of urls) {
+        xml += '  <url>\n';
+        xml += `    <loc>${escapeXml(item.loc)}</loc>\n`;
+        xml += `    <lastmod>${escapeXml(item.lastmod)}</lastmod>\n`;
+        xml += `    <changefreq>${escapeXml(item.changefreq)}</changefreq>\n`;
+        xml += `    <priority>${escapeXml(item.priority)}</priority>\n`;
+        xml += '  </url>\n';
+      }
+      xml += '</urlset>';
 
-  return { xml, urlCount: urls.length };
+      return { xml, urlCount: urls.length };
+    },
+    { ttlSeconds: 1800, l1TtlSeconds: 300 }
+  );
 }
 
 /**
  * Dynamically generate robots.txt content
  */
 async function generateRobotsTxt() {
-  const seo = await getSeoSettings();
-  const rawBase = seo.canonicalUrl || 'https://sahijob.com';
-  const baseUrl = rawBase.replace(/\/+$/, '');
+  return cacheService.getOrSet(
+    'seo:robots_txt',
+    async () => {
+      const seo = await getSeoSettings();
+      const rawBase = seo.canonicalUrl || 'https://sahijob.com';
+      const baseUrl = rawBase.replace(/\/+$/, '');
 
-  // If global noindex / search engines disallowed
-  if (seo.allowIndexing === false) {
-    return `User-agent: *\nDisallow: /\n\n# Indexing is disabled by site administrator in Admin -> Settings -> SEO\n`;
-  }
+      // If global noindex / search engines disallowed
+      if (seo.allowIndexing === false) {
+        return `User-agent: *\nDisallow: /\n\n# Indexing is disabled by site administrator in Admin -> Settings -> SEO\n`;
+      }
 
-  let robotsContent = (seo.robotsTxtContent || '').trim();
-  if (!robotsContent) {
-    robotsContent = `User-agent: *
+      let robotsContent = (seo.robotsTxtContent || '').trim();
+      if (!robotsContent) {
+        robotsContent = `User-agent: *
 Disallow: /admin
 Disallow: /admin/*
 Disallow: /api
@@ -166,14 +168,17 @@ Disallow: /employer/dashboard
 Disallow: /employee/profile
 Disallow: /my-jobs
 Allow: /`;
-  }
+      }
 
-  // Ensure Sitemap line is included if sitemap is enabled
-  if (seo.generateSitemap !== false && !robotsContent.toLowerCase().includes('sitemap:')) {
-    robotsContent += `\n\nSitemap: ${baseUrl}/sitemap.xml`;
-  }
+      // Ensure Sitemap line is included if sitemap is enabled
+      if (seo.generateSitemap !== false && !robotsContent.toLowerCase().includes('sitemap:')) {
+        robotsContent += `\n\nSitemap: ${baseUrl}/sitemap.xml`;
+      }
 
-  return robotsContent + '\n';
+      return robotsContent + '\n';
+    },
+    { ttlSeconds: 1800, l1TtlSeconds: 300 }
+  );
 }
 
 /**

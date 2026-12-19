@@ -5,6 +5,7 @@ const SupportQuickReply = require('../models/SupportQuickReply');
 const Employee = require('../employee/models/Employee');
 const Employer = require('../employer/models/Employer');
 const { getIO } = require('../socket');
+const cacheService = require('../services/cacheService');
 
 // Strip HTML tags and limit length
 const sanitizeString = (str = '', maxLength = 250) => {
@@ -42,15 +43,24 @@ const getClientIp = (req) => {
  */
 exports.getPublicProblems = async (req, res) => {
   try {
-    const filter = { isActive: true };
-    if (req.query.role && req.query.role !== 'all') {
-      filter.role = { $in: [req.query.role.toLowerCase(), 'all'] };
-    }
+    const roleKey = req.query.role && req.query.role !== 'all'
+      ? req.query.role.toLowerCase()
+      : 'all';
 
-    const problems = await SupportProblem.find(filter)
-      .sort({ order: 1, createdAt: 1 })
-      .select('_id title role order')
-      .lean();
+    const problems = await cacheService.getOrSet(
+      `support:problems:${roleKey}`,
+      async () => {
+        const filter = { isActive: true };
+        if (roleKey !== 'all') {
+          filter.role = { $in: [roleKey, 'all'] };
+        }
+        return SupportProblem.find(filter)
+          .sort({ order: 1, createdAt: 1 })
+          .select('_id title role order')
+          .lean();
+      },
+      { ttlSeconds: 300, l1TtlSeconds: 300 }
+    );
 
     return res.status(200).json({
       success: true,
@@ -234,6 +244,8 @@ exports.createSupportRequest = async (req, res) => {
       status: 'pending',
       messages: initialMessages,
     });
+
+    await cacheService.delByPrefix('support:my_requests:');
 
     try {
       const io = getIO();
@@ -504,11 +516,18 @@ exports.seedSupportQuickReplies = async () => {
  */
 exports.getPublicQuickReplies = async (req, res) => {
   try {
-    let list = await SupportQuickReply.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean();
-    if (!list || list.length === 0) {
-      await exports.seedSupportQuickReplies();
-      list = await SupportQuickReply.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean();
-    }
+    const list = await cacheService.getOrSet(
+      'support:quick_replies',
+      async () => {
+        let items = await SupportQuickReply.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean();
+        if (!items || items.length === 0) {
+          await exports.seedSupportQuickReplies();
+          items = await SupportQuickReply.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean();
+        }
+        return items;
+      },
+      { ttlSeconds: 300, l1TtlSeconds: 300 }
+    );
     return res.status(200).json({
       success: true,
       data: list.map(item => item.title),
@@ -528,58 +547,64 @@ const ALLOWED_USER_FOLLOWUPS = DEFAULT_QUICK_REPLIES;
  */
 exports.getMySupportRequests = async (req, res) => {
   try {
-    const orConditions = [];
+    const cacheKey = `support:my_requests:${req.user?._id || 'anon'}:${String(req.query.email || '').trim().toLowerCase()}:${String(req.query.phone || '').replace(/\D/g, '').slice(-10)}:${String(req.query.ids || '').trim()}`;
 
-    // 1. If authenticated via Bearer token
-    if (req.user && req.user._id) {
-      orConditions.push({ userId: req.user._id });
-      if (req.user.email) {
-        const cleanUserEmail = String(req.user.email).trim();
-        orConditions.push({ email: cleanUserEmail.toLowerCase() });
-        orConditions.push({ email: { $regex: new RegExp(`^${cleanUserEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
-      }
-      if (req.user.mobile) {
-        const cleanUserPhone = String(req.user.mobile).replace(/\D/g, '').slice(-10);
-        if (cleanUserPhone.length >= 10) {
-          orConditions.push({ phone: { $regex: cleanUserPhone } });
+    const requests = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const orConditions = [];
+
+        // 1. If authenticated via Bearer token
+        if (req.user && req.user._id) {
+          orConditions.push({ userId: req.user._id });
+          if (req.user.email) {
+            const cleanUserEmail = String(req.user.email).trim().toLowerCase();
+            orConditions.push({ email: cleanUserEmail });
+          }
+          if (req.user.mobile) {
+            const cleanUserPhone = String(req.user.mobile).replace(/\D/g, '').slice(-10);
+            if (cleanUserPhone.length >= 10) {
+              orConditions.push({ phone: { $regex: cleanUserPhone } });
+            }
+          }
         }
-      }
-    }
 
-    // 2. Query param email (case-insensitive and exact lowercase match)
-    if (req.query.email && String(req.query.email).trim()) {
-      const cleanEmail = String(req.query.email).trim();
-      orConditions.push({ email: cleanEmail.toLowerCase() });
-      orConditions.push({ email: { $regex: new RegExp(`^${cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } });
-    }
+        // 2. Query param email (exact lowercase match; schema stores email lowercase + indexed)
+        if (req.query.email && String(req.query.email).trim()) {
+          const cleanEmail = String(req.query.email).trim().toLowerCase();
+          orConditions.push({ email: cleanEmail });
+        }
 
-    // 3. Query param phone (matches last 10 digits)
-    if (req.query.phone && String(req.query.phone).trim()) {
-      const cleanPhone = String(req.query.phone).replace(/\D/g, '').slice(-10);
-      if (cleanPhone.length >= 10) {
-        orConditions.push({ phone: { $regex: cleanPhone } });
-      }
-    }
+        // 3. Query param phone (matches last 10 digits)
+        if (req.query.phone && String(req.query.phone).trim()) {
+          const cleanPhone = String(req.query.phone).replace(/\D/g, '').slice(-10);
+          if (cleanPhone.length >= 10) {
+            orConditions.push({ phone: { $regex: cleanPhone } });
+          }
+        }
 
-    // 4. Query param ids (comma-separated list of request IDs stored in localStorage)
-    if (req.query.ids && String(req.query.ids).trim()) {
-      const idList = String(req.query.ids)
-        .split(',')
-        .map((s) => s.trim())
-        .filter((id) => mongoose.Types.ObjectId.isValid(id));
-      if (idList.length > 0) {
-        orConditions.push({ _id: { $in: idList } });
-      }
-    }
+        // 4. Query param ids (comma-separated list of request IDs stored in localStorage)
+        if (req.query.ids && String(req.query.ids).trim()) {
+          const idList = String(req.query.ids)
+            .split(',')
+            .map((s) => s.trim())
+            .filter((id) => mongoose.Types.ObjectId.isValid(id));
+          if (idList.length > 0) {
+            orConditions.push({ _id: { $in: idList } });
+          }
+        }
 
-    if (orConditions.length === 0) {
-      return res.status(200).json({ success: true, data: [] });
-    }
+        if (orConditions.length === 0) {
+          return [];
+        }
 
-    const requests = await SupportRequest.find({ $or: orConditions })
-      .sort({ createdAt: -1 })
-      .select('problemText name email phone status messages hasUnreadAdminReply createdAt resolvedAt description')
-      .lean();
+        return SupportRequest.find({ $or: orConditions })
+          .sort({ createdAt: -1 })
+          .select('problemText name email phone status messages hasUnreadAdminReply createdAt resolvedAt description')
+          .lean();
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
 
     return res.status(200).json({
       success: true,
@@ -603,8 +628,13 @@ exports.getMySupportRequests = async (req, res) => {
 exports.getPublicRequestMessages = async (req, res) => {
   try {
     const { id } = req.params;
-    const request = await SupportRequest.findById(id)
-      .select('problemText name email status messages createdAt resolvedAt hasUnreadAdminReply');
+    const request = await cacheService.getOrSet(
+      `support:req_msgs:${id}`,
+      async () => SupportRequest.findById(id)
+        .select('problemText name email status messages createdAt resolvedAt hasUnreadAdminReply')
+        .lean(),
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
     if (!request) {
       return res.status(404).json({ success: false, message: 'Support request not found.' });
     }
@@ -612,7 +642,8 @@ exports.getPublicRequestMessages = async (req, res) => {
     // When the user opens/views this request's messages, mark new reply as seen/opened
     if (request.hasUnreadAdminReply) {
       request.hasUnreadAdminReply = false;
-      await request.save();
+      await SupportRequest.updateOne({ _id: id }, { $set: { hasUnreadAdminReply: false } });
+      await Promise.all([cacheService.del(`support:req_msgs:${id}`), cacheService.delByPrefix('support:my_requests:')]);
 
       try {
         const io = getIO();
@@ -624,7 +655,7 @@ exports.getPublicRequestMessages = async (req, res) => {
           io.to('support_admin_room').emit('support_request_updated', {
             requestId: id,
             status: request.status,
-            messagesCount: request.messages.length,
+            messagesCount: (request.messages || []).length,
             hasUnreadAdminReply: false,
           });
         }
@@ -633,15 +664,22 @@ exports.getPublicRequestMessages = async (req, res) => {
       }
     }
 
-    // Fetch dynamic quick reply options configured in admin
-    let dynamicQuickReplies = await SupportQuickReply.find({ isActive: true })
-      .sort({ order: 1, createdAt: 1 })
-      .select('title')
-      .lean();
-    let dynamicOptions = (dynamicQuickReplies || []).map(r => r.title);
-    if (!dynamicOptions || dynamicOptions.length === 0) {
-      dynamicOptions = DEFAULT_QUICK_REPLIES;
-    }
+    // Fetch dynamic quick reply options from L1+Redis cache
+    const cachedQuickReplies = await cacheService.getOrSet(
+      'support:quick_replies',
+      async () => {
+        let items = await SupportQuickReply.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean();
+        if (!items || items.length === 0) {
+          await exports.seedSupportQuickReplies();
+          items = await SupportQuickReply.find({ isActive: true }).sort({ order: 1, createdAt: 1 }).lean();
+        }
+        return items;
+      },
+      { ttlSeconds: 300, l1TtlSeconds: 300 }
+    );
+    const dynamicOptions = (cachedQuickReplies && cachedQuickReplies.length > 0)
+      ? cachedQuickReplies.map(r => r.title)
+      : DEFAULT_QUICK_REPLIES;
 
     return res.status(200).json({ 
       success: true, 
@@ -669,6 +707,7 @@ exports.markSupportRequestAsRead = async (req, res) => {
     if (request.hasUnreadAdminReply) {
       request.hasUnreadAdminReply = false;
       await request.save();
+      await Promise.all([cacheService.del(`support:req_msgs:${id}`), cacheService.delByPrefix('support:my_requests:')]);
 
       try {
         const io = getIO();
@@ -751,6 +790,7 @@ exports.submitUserFollowUp = async (req, res) => {
       request.resolvedAt = null;
     }
     await request.save();
+    await Promise.all([cacheService.del(`support:req_msgs:${id}`), cacheService.delByPrefix('support:my_requests:')]);
 
     try {
       const io = getIO();

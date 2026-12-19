@@ -9,8 +9,11 @@ const mongoSanitize = require('express-mongo-sanitize');
 dotenv.config();
 
 const cors = require('cors');
+const compression = require('compression');
 const mongoose = require('mongoose');
 const connectDB = require('./config/db');
+const { initRedis, getRedisStatus, closeRedis } = require('./config/redis');
+const cacheService = require('./services/cacheService');
 const { initSocket } = require('./socket');
 const employeeAuthRoutes = require('./employee/routes/authRoutes');
 const employeeProfileRoutes = require('./employee/routes/profileRoutes');
@@ -21,6 +24,7 @@ connectDB();
 const app = express();
 const server = http.createServer(app);
 app.use(helmet());
+app.use(compression());
 
 // Initialize Socket.io
 initSocket(server);
@@ -57,8 +61,8 @@ app.use((req, res, next) => {
 });
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Enable CORS
-app.use(cors());
+// Enable CORS with 24h preflight cache so browsers skip repeated OPTIONS round-trips
+app.use(cors({ maxAge: 86400 }));
 
 app.use((req, res, next) => {
   if (req.body && typeof req.body === 'object') {
@@ -158,6 +162,8 @@ app.get('/health', (req, res) => {
   res.status(dbState === 1 ? 200 : 503).json({
     status: dbState === 1 ? 'healthy' : 'degraded',
     database: dbStatus,
+    redis: getRedisStatus(),
+    cache: cacheService.getStats(),
     mongoConfigured: Boolean(process.env.MONGO_URI),
     lastError: global.__lastMongoError || null,
     timestamp: new Date()
@@ -167,8 +173,10 @@ app.get('/health', (req, res) => {
 const PORT = process.env.PORT || 5000;
 const { initBackupScheduler } = require('./services/backupSchedulerService');
 
-server.listen(PORT, () => {
+server.listen(PORT, async () => {
   console.log(`Server running on port ${PORT}`);
+  // Initialize Redis L2 cache (non-blocking fallback to L1/DB if unconfigured or unavailable)
+  await initRedis();
   // Initialize automated 15-day database backup scheduler
   initBackupScheduler();
   // Idempotently seed default support problems
@@ -176,4 +184,36 @@ server.listen(PORT, () => {
   seedSupportProblems();
   const { seedSupportQuickReplies } = require('./controllers/supportController');
   seedSupportQuickReplies();
+
+  // Warm critical public L1+Redis caches asynchronously in background
+  setImmediate(async () => {
+    try {
+      const { getSeoSettings } = require('./services/seoService');
+      const { warmPublicJobDetails } = require('./services/cacheWarmer');
+      const localPort = server.address()?.port || PORT;
+      const base = `http://127.0.0.1:${localPort}`;
+      await Promise.allSettled([
+        getSeoSettings(),
+        fetch(`${base}/api/homepage`),
+        fetch(`${base}/api/footer`),
+        fetch(`${base}/api/pages?status=Published`),
+        fetch(`${base}/api/employee/jobs`),
+        fetch(`${base}/api/support/problems`),
+        fetch(`${base}/api/support/quick-replies`),
+        fetch(`${base}/api/education/boards`),
+        fetch(`${base}/api/education/courses`),
+        fetch(`${base}/api/education/meta`),
+        warmPublicJobDetails(25),
+      ]);
+      console.log('[CacheWarm] Public L1 + Redis caches pre-warmed');
+    } catch (_) {}
+  });
 });
+
+const gracefulShutdown = async () => {
+  await closeRedis();
+  server.close(() => process.exit(0));
+};
+
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);

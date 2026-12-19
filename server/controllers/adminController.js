@@ -22,132 +22,167 @@ const applyAccountStatusFilter = (query, status) => {
 // @access  Admin
 exports.getDashboardStats = async (req, res) => {
   try {
-    const existingJobIds = await Job.distinct('_id');
-    const verifiedEmployerIds = await Employer.find({
-      $or: [
-        { 'verification.status': 'verified' },
-        { isVerified: true }
-      ]
-    }).distinct('_id');
+    const cacheService = require('../services/cacheService');
+    const daysRange = Math.min(Math.max(parseInt(req.query.days, 10) || 7, 1), 90);
 
-    const [
-      totalEmployees,
-      totalEmployers,
-      totalJobs,
-      activeJobs,
-      unverifiedJobs,
-      closedJobs,
-      totalApplications
-    ] = await Promise.all([
-      Employee.countDocuments(),
-      Employer.countDocuments(),
-      Job.countDocuments(),
-      Job.countDocuments({ status: 'Active', employerId: { $in: verifiedEmployerIds } }),
-      Job.countDocuments({ status: 'Active', employerId: { $nin: verifiedEmployerIds } }),
-      Job.countDocuments({ status: 'Closed' }),
-      Application.countDocuments({ jobId: { $in: existingJobIds } })
-    ]);
+    const payload = await cacheService.getOrSet(
+      `admin:stats:${daysRange}`,
+      async () => {
+        const existingJobIds = await Job.distinct('_id');
+        const verifiedEmployerIds = await Employer.find({
+          $or: [
+            { 'verification.status': 'verified' },
+            { isVerified: true }
+          ]
+        }).distinct('_id');
 
-    // Recent 5 Employees
-    const recentEmployees = await Employee.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .select('name email mobile designation location createdAt lastLogin avatar account');
+        const startDate = new Date();
+        startDate.setDate(startDate.getDate() - (daysRange - 1));
+        startDate.setHours(0, 0, 0, 0);
 
-    // Recent 5 Employers
-    const recentEmployers = await Employer.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .select('fullName email mobile companyName industry location createdAt lastLogin account isConsultant verification isVerified');
+        const dateGroupPipeline = [
+          { $match: { createdAt: { $gte: startDate } } },
+          {
+            $group: {
+              _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+              count: { $sum: 1 }
+            }
+          }
+        ];
 
-    // Recent 5 Jobs
-    const recentJobs = await Job.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .populate('employerId', 'fullName companyName email mobile phone countryCode location isConsultant verification isVerified');
-
-    // Recent 5 Applications
-    const recentApplications = await Application.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .populate('jobId', 'title company location')
-      .populate('employeeId', 'name email mobile')
-      .populate('employerId', 'companyName fullName email mobile phone countryCode');
-
-    // Registration chart data (7, 14, or 30 days)
-    const daysRange = parseInt(req.query.days) || 7;
-    const registrationTrends = [];
-    let periodCandidates = 0;
-    let periodEmployers = 0;
-    let periodApplications = 0;
-    let maxDayActivity = -1;
-    let peakDayLabel = '';
-
-    for (let i = daysRange - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
-      const dayEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
-      
-      const [empCount, emprCount, appCount] = await Promise.all([
-        Employee.countDocuments({ createdAt: { $gte: dayStart, $lte: dayEnd } }),
-        Employer.countDocuments({ createdAt: { $gte: dayStart, $lte: dayEnd } }),
-        Application.countDocuments({ createdAt: { $gte: dayStart, $lte: dayEnd } })
-      ]);
-
-      periodCandidates += empCount;
-      periodEmployers += emprCount;
-      periodApplications += appCount;
-
-      const totalDay = empCount + emprCount + appCount;
-      if (totalDay > maxDayActivity) {
-        maxDayActivity = totalDay;
-        peakDayLabel = dayStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      }
-
-      const label = dayStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      const dayOfWeek = dayStart.toLocaleDateString('en-US', { weekday: 'short' });
-      const fullDate = dayStart.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-
-      registrationTrends.push({
-        date: label,
-        label,
-        dayOfWeek,
-        fullDate,
-        employees: empCount,
-        employers: emprCount,
-        applications: appCount,
-        total: totalDay
-      });
-    }
-
-    res.json({
-      success: true,
-      data: {
-        totals: {
+        const [
           totalEmployees,
           totalEmployers,
           totalJobs,
           activeJobs,
           unverifiedJobs,
           closedJobs,
-          totalApplications
-        },
-        trendsSummary: {
-          daysRange,
-          periodCandidates,
-          periodEmployers,
-          periodApplications,
-          peakDay: peakDayLabel,
-          peakCount: maxDayActivity,
-          avgPerDay: (periodCandidates / daysRange).toFixed(1)
-        },
-        recentEmployees,
-        recentEmployers,
-        recentJobs,
-        recentApplications,
-        registrationTrends
-      }
+          totalApplications,
+          recentEmployees,
+          recentEmployers,
+          recentJobs,
+          recentApplications,
+          empTrendRows,
+          emprTrendRows,
+          appTrendRows
+        ] = await Promise.all([
+          Employee.countDocuments(),
+          Employer.countDocuments(),
+          Job.countDocuments(),
+          Job.countDocuments({ status: 'Active', employerId: { $in: verifiedEmployerIds } }),
+          Job.countDocuments({ status: 'Active', employerId: { $nin: verifiedEmployerIds } }),
+          Job.countDocuments({ status: 'Closed' }),
+          Application.countDocuments({ jobId: { $in: existingJobIds } }),
+          Employee.find()
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .select('name email mobile designation location createdAt lastLogin avatar account')
+            .lean(),
+          Employer.find()
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .select('fullName email mobile companyName industry location createdAt lastLogin account isConsultant verification isVerified')
+            .lean(),
+          Job.find()
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .populate('employerId', 'fullName companyName email mobile phone countryCode location isConsultant verification isVerified')
+            .lean(),
+          Application.find()
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .populate('jobId', 'title company location')
+            .populate('employeeId', 'name email mobile')
+            .populate('employerId', 'companyName fullName email mobile phone countryCode')
+            .lean(),
+          Employee.aggregate(dateGroupPipeline),
+          Employer.aggregate(dateGroupPipeline),
+          Application.aggregate(dateGroupPipeline)
+        ]);
+
+        const empMap = Object.fromEntries(empTrendRows.map(r => [r._id, r.count]));
+        const emprMap = Object.fromEntries(emprTrendRows.map(r => [r._id, r.count]));
+        const appMap = Object.fromEntries(appTrendRows.map(r => [r._id, r.count]));
+
+        const registrationTrends = [];
+        let periodCandidates = 0;
+        let periodEmployers = 0;
+        let periodApplications = 0;
+        let maxDayActivity = -1;
+        let peakDayLabel = '';
+
+        for (let i = daysRange - 1; i >= 0; i--) {
+          const d = new Date();
+          d.setDate(d.getDate() - i);
+          const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+          const isoKey = [
+            dayStart.getFullYear(),
+            String(dayStart.getMonth() + 1).padStart(2, '0'),
+            String(dayStart.getDate()).padStart(2, '0')
+          ].join('-');
+
+          const empCount = empMap[isoKey] || 0;
+          const emprCount = emprMap[isoKey] || 0;
+          const appCount = appMap[isoKey] || 0;
+
+          periodCandidates += empCount;
+          periodEmployers += emprCount;
+          periodApplications += appCount;
+
+          const totalDay = empCount + emprCount + appCount;
+          if (totalDay > maxDayActivity) {
+            maxDayActivity = totalDay;
+            peakDayLabel = dayStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          }
+
+          const label = dayStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          const dayOfWeek = dayStart.toLocaleDateString('en-US', { weekday: 'short' });
+          const fullDate = dayStart.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+
+          registrationTrends.push({
+            date: label,
+            label,
+            dayOfWeek,
+            fullDate,
+            employees: empCount,
+            employers: emprCount,
+            applications: appCount,
+            total: totalDay
+          });
+        }
+
+        return {
+          totals: {
+            totalEmployees,
+            totalEmployers,
+            totalJobs,
+            activeJobs,
+            unverifiedJobs,
+            closedJobs,
+            totalApplications
+          },
+          trendsSummary: {
+            daysRange,
+            periodCandidates,
+            periodEmployers,
+            periodApplications,
+            peakDay: peakDayLabel,
+            peakCount: maxDayActivity,
+            avgPerDay: (periodCandidates / daysRange).toFixed(1)
+          },
+          recentEmployees,
+          recentEmployers,
+          recentJobs,
+          recentApplications,
+          registrationTrends
+        };
+      },
+      { ttlSeconds: 60, l1TtlSeconds: 20 }
+    );
+
+    res.json({
+      success: true,
+      data: payload
     });
   } catch (error) {
     console.error('Error fetching admin dashboard stats:', error);
@@ -160,110 +195,99 @@ exports.getDashboardStats = async (req, res) => {
 // @access  Admin
 exports.getAllEmployees = async (req, res) => {
   try {
+    const cacheService = require('../services/cacheService');
     const { experience, sourceType, jobId, employerId, status } = req.query;
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const industry = typeof req.query.industry === 'string' ? req.query.industry : '';
     const utmSource = typeof req.query.utmSource === 'string' ? req.query.utmSource : '';
-    let query = {};
+    const cacheKey = `admin:employees:${JSON.stringify({ experience, sourceType, jobId, employerId, status, search, industry, utmSource })}`;
 
-    if (search) {
-      const searchRegex = new RegExp(escapeRegex(search), 'i');
-      query.$or = [
-        { name: searchRegex },
-        { email: searchRegex },
-        { mobile: searchRegex },
-        { designation: searchRegex },
-        { location: searchRegex },
-        { preferredLocation: searchRegex },
-        { 'acquisition.jobSnapshot.title': searchRegex },
-        { 'acquisition.jobSnapshot.companyName': searchRegex },
-        { 'acquisition.utmSource': searchRegex }
-      ];
-    }
+    const enrichedEmployees = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const query = {};
+        if (search) {
+          const searchRegex = new RegExp(escapeRegex(search), 'i');
+          query.$or = [
+            { name: searchRegex },
+            { email: searchRegex },
+            { mobile: searchRegex },
+            { designation: searchRegex },
+            { location: searchRegex },
+            { preferredLocation: searchRegex },
+            { 'acquisition.jobSnapshot.title': searchRegex },
+            { 'acquisition.jobSnapshot.companyName': searchRegex },
+            { 'acquisition.utmSource': searchRegex }
+          ];
+        }
+        if (experience && experience !== 'All') query.totalExperience = experience;
+        if (industry && industry !== 'All') query.industry = new RegExp(escapeRegex(industry), 'i');
+        if (sourceType && sourceType !== 'All') query['acquisition.sourceType'] = sourceType;
+        if (jobId && jobId !== 'All') query['acquisition.firstTouchJob'] = jobId;
+        if (employerId && employerId !== 'All') query['acquisition.firstTouchEmployer'] = employerId;
+        if (utmSource && utmSource !== 'All') query['acquisition.utmSource'] = new RegExp(escapeRegex(utmSource), 'i');
+        if (['active', 'blocked'].includes(status)) applyAccountStatusFilter(query, status);
 
-    if (experience && experience !== 'All') {
-      query.totalExperience = experience;
-    }
+        const employees = await Employee.find(query)
+          .select('-password')
+          .populate('acquisition.firstTouchJob', 'title company location status salary createdAt employerId')
+          .populate('acquisition.firstTouchEmployer', 'employerId companyName fullName email mobile location isConsultant')
+          .sort({ createdAt: -1 })
+          .lean();
 
-    if (industry && industry !== 'All') {
-      query.industry = new RegExp(escapeRegex(industry), 'i');
-    }
+        const employeeIds = employees.map(e => e._id);
+        const applications = await Application.find({ employeeId: { $in: employeeIds } }).select('employeeId').lean();
 
-    if (sourceType && sourceType !== 'All') {
-      query['acquisition.sourceType'] = sourceType;
-    }
+        const applicationCountMap = {};
+        applications.forEach(app => {
+          const idStr = String(app.employeeId);
+          applicationCountMap[idStr] = (applicationCountMap[idStr] || 0) + 1;
+        });
 
-    if (jobId && jobId !== 'All') {
-      query['acquisition.firstTouchJob'] = jobId;
-    }
+        return employees.map(emp => {
+          const acq = emp.acquisition || {};
+          const job = acq.firstTouchJob || null;
+          const employer = acq.firstTouchEmployer || null;
 
-    if (employerId && employerId !== 'All') {
-      query['acquisition.firstTouchEmployer'] = employerId;
-    }
-
-    if (utmSource && utmSource !== 'All') {
-      query['acquisition.utmSource'] = new RegExp(escapeRegex(utmSource), 'i');
-    }
-    if (['active', 'blocked'].includes(status)) applyAccountStatusFilter(query, status);
-
-    const employees = await Employee.find(query)
-      .select('-password')
-      .populate('acquisition.firstTouchJob', 'title company location status salary createdAt employerId')
-      .populate('acquisition.firstTouchEmployer', 'employerId companyName fullName email mobile location isConsultant')
-      .sort({ createdAt: -1 })
-      .lean();
-
-    // Attach application counts for each employee
-    const employeeIds = employees.map(e => e._id);
-    const applications = await Application.find({ employeeId: { $in: employeeIds } }).lean();
-
-    const applicationCountMap = {};
-    applications.forEach(app => {
-      const idStr = String(app.employeeId);
-      applicationCountMap[idStr] = (applicationCountMap[idStr] || 0) + 1;
-    });
-
-    const enrichedEmployees = employees.map(emp => {
-      const acq = emp.acquisition || {};
-      const job = acq.firstTouchJob || null;
-      const employer = acq.firstTouchEmployer || null;
-
-      return {
-        ...emp,
-        account: { ...(emp.account || {}), status: emp.account?.status || 'active' },
-        id: emp._id,
-        sourceType: acq.sourceType || 'direct',
-        utmSource: acq.utmSource || null,
-        firstTouchJob: job ? {
-          _id: job._id,
-          title: job.title,
-          status: job.status,
-          location: job.location,
-          employerId: job.employerId || null
-        } : (acq.jobSnapshot?.title ? {
-          _id: null,
-          title: acq.jobSnapshot.title,
-          status: 'Closed',
-          isDeleted: true
-        } : null),
-        firstTouchEmployer: employer ? {
-          _id: employer._id,
-          employerId: employer.employerId || null,
-          companyName: employer.companyName || employer.fullName,
-          fullName: employer.fullName,
-          email: employer.email,
-          mobile: employer.mobile,
-          location: employer.location,
-          isConsultant: employer.isConsultant || false
-        } : (acq.jobSnapshot?.companyName ? {
-          _id: null,
-          employerId: null,
-          companyName: acq.jobSnapshot.companyName,
-          isDeleted: true
-        } : null),
-        applicationsCount: applicationCountMap[String(emp._id)] || 0
-      };
-    });
+          return {
+            ...emp,
+            account: { ...(emp.account || {}), status: emp.account?.status || 'active' },
+            id: emp._id,
+            sourceType: acq.sourceType || 'direct',
+            utmSource: acq.utmSource || null,
+            firstTouchJob: job ? {
+              _id: job._id,
+              title: job.title,
+              status: job.status,
+              location: job.location,
+              employerId: job.employerId || null
+            } : (acq.jobSnapshot?.title ? {
+              _id: null,
+              title: acq.jobSnapshot.title,
+              status: 'Closed',
+              isDeleted: true
+            } : null),
+            firstTouchEmployer: employer ? {
+              _id: employer._id,
+              employerId: employer.employerId || null,
+              companyName: employer.companyName || employer.fullName,
+              fullName: employer.fullName,
+              email: employer.email,
+              mobile: employer.mobile,
+              location: employer.location,
+              isConsultant: employer.isConsultant || false
+            } : (acq.jobSnapshot?.companyName ? {
+              _id: null,
+              employerId: null,
+              companyName: acq.jobSnapshot.companyName,
+              isDeleted: true
+            } : null),
+            applicationsCount: applicationCountMap[String(emp._id)] || 0
+          };
+        });
+      },
+      { ttlSeconds: 30, l1TtlSeconds: 10 }
+    );
 
     res.json({
       success: true,
@@ -416,76 +440,81 @@ exports.getEmployeeById = async (req, res) => {
 // @access  Admin
 exports.getAllEmployers = async (req, res) => {
   try {
+    const cacheService = require('../services/cacheService');
     const { role, status } = req.query;
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const industry = typeof req.query.industry === 'string' ? req.query.industry : '';
-    let query = {};
+    const cacheKey = `admin:employers:${JSON.stringify({ role, status, search, industry })}`;
 
-    if (search) {
-      const searchRegex = new RegExp(escapeRegex(search), 'i');
-      query.$or = [
-        { fullName: searchRegex },
-        { companyName: searchRegex },
-        { email: searchRegex },
-        { mobile: searchRegex },
-        { location: searchRegex },
-        { designation: searchRegex }
-      ];
-    }
+    const enrichedEmployers = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const query = {};
+        if (search) {
+          const searchRegex = new RegExp(escapeRegex(search), 'i');
+          query.$or = [
+            { fullName: searchRegex },
+            { companyName: searchRegex },
+            { email: searchRegex },
+            { mobile: searchRegex },
+            { location: searchRegex },
+            { designation: searchRegex }
+          ];
+        }
+        if (industry && industry !== 'All') query.industry = new RegExp(escapeRegex(industry), 'i');
+        if (role === 'consultant') query.isConsultant = true;
+        if (role === 'employer') query.isConsultant = { $ne: true };
+        if (['active', 'blocked'].includes(status)) applyAccountStatusFilter(query, status);
 
-    if (industry && industry !== 'All') {
-      query.industry = new RegExp(escapeRegex(industry), 'i');
-    }
-    if (role === 'consultant') query.isConsultant = true;
-    if (role === 'employer') query.isConsultant = { $ne: true };
-    if (['active', 'blocked'].includes(status)) applyAccountStatusFilter(query, status);
+        const employers = await Employer.find(query)
+          .select('-password')
+          .sort({ createdAt: -1 })
+          .lean();
 
-    const employers = await Employer.find(query)
-      .select('-password')
-      .sort({ createdAt: -1 })
-      .lean();
+        const employerIds = employers.map(e => e._id);
+        const [jobs, applications] = await Promise.all([
+          Job.find({ employerId: { $in: employerIds } }).lean(),
+          Application.find({ employerId: { $in: employerIds } }).select('employerId').lean()
+        ]);
 
-    const employerIds = employers.map(e => e._id);
+        const jobStatsMap = {};
+        const jobsByEmployerMap = {};
+        jobs.forEach(job => {
+          const empIdStr = String(job.employerId);
+          if (!jobStatsMap[empIdStr]) {
+            jobStatsMap[empIdStr] = { totalJobs: 0, activeJobs: 0, closedJobs: 0 };
+            jobsByEmployerMap[empIdStr] = [];
+          }
+          jobStatsMap[empIdStr].totalJobs += 1;
+          const statusLower = (job.status || '').toLowerCase();
+          if (statusLower === 'active') jobStatsMap[empIdStr].activeJobs += 1;
+          if (statusLower === 'closed') jobStatsMap[empIdStr].closedJobs += 1;
+          jobsByEmployerMap[empIdStr].push(job);
+        });
 
-    // Get jobs grouped by employerId
-    const jobs = await Job.find({ employerId: { $in: employerIds } }).lean();
-    const applications = await Application.find({ employerId: { $in: employerIds } }).lean();
+        const applicationCountMap = {};
+        applications.forEach(app => {
+          const empIdStr = String(app.employerId);
+          applicationCountMap[empIdStr] = (applicationCountMap[empIdStr] || 0) + 1;
+        });
 
-    const jobStatsMap = {};
-    const jobsByEmployerMap = {};
-    jobs.forEach(job => {
-      const empIdStr = String(job.employerId);
-      if (!jobStatsMap[empIdStr]) {
-        jobStatsMap[empIdStr] = { totalJobs: 0, activeJobs: 0, closedJobs: 0 };
-        jobsByEmployerMap[empIdStr] = [];
-      }
-      jobStatsMap[empIdStr].totalJobs += 1;
-      const statusLower = (job.status || '').toLowerCase();
-      if (statusLower === 'active') jobStatsMap[empIdStr].activeJobs += 1;
-      if (statusLower === 'closed') jobStatsMap[empIdStr].closedJobs += 1;
-      jobsByEmployerMap[empIdStr].push(job);
-    });
-
-    const applicationCountMap = {};
-    applications.forEach(app => {
-      const empIdStr = String(app.employerId);
-      applicationCountMap[empIdStr] = (applicationCountMap[empIdStr] || 0) + 1;
-    });
-
-    const enrichedEmployers = employers.map(employer => {
-      const stats = jobStatsMap[String(employer._id)] || { totalJobs: 0, activeJobs: 0, closedJobs: 0 };
-      return {
-        ...employer,
-        canViewCandidateVideo: Boolean(employer.canViewCandidateVideo),
-        account: { ...(employer.account || {}), status: employer.account?.status || 'active' },
-        id: employer._id,
-        totalJobs: stats.totalJobs,
-        activeJobs: stats.activeJobs,
-        closedJobs: stats.closedJobs,
-        totalApplicationsReceived: applicationCountMap[String(employer._id)] || 0,
-        jobs: jobsByEmployerMap[String(employer._id)] || []
-      };
-    });
+        return employers.map(employer => {
+          const stats = jobStatsMap[String(employer._id)] || { totalJobs: 0, activeJobs: 0, closedJobs: 0 };
+          return {
+            ...employer,
+            canViewCandidateVideo: Boolean(employer.canViewCandidateVideo),
+            account: { ...(employer.account || {}), status: employer.account?.status || 'active' },
+            id: employer._id,
+            totalJobs: stats.totalJobs,
+            activeJobs: stats.activeJobs,
+            closedJobs: stats.closedJobs,
+            totalApplicationsReceived: applicationCountMap[String(employer._id)] || 0,
+            jobs: jobsByEmployerMap[String(employer._id)] || []
+          };
+        });
+      },
+      { ttlSeconds: 30, l1TtlSeconds: 10 }
+    );
 
     res.json({
       success: true,
@@ -580,6 +609,16 @@ exports.updateJobStatusAdmin = async (req, res) => {
 
     await job.save();
 
+    try {
+      const cacheService = require('../services/cacheService');
+      await Promise.all([
+        cacheService.del('jobs:public:list', `jobs:public:detail:${job._id}`),
+        cacheService.delByPrefix(`employer:jobs:${job.employerId}`),
+        cacheService.delByPrefix('admin:'),
+        cacheService.delByPrefix('seo:'),
+      ]);
+    } catch (_) {}
+
     res.json({
       success: true,
       message: `Job status updated to ${job.status}`,
@@ -614,6 +653,17 @@ exports.updateEmployerControls = async (req, res) => {
     }
 
     await employer.save();
+
+    try {
+      const cacheService = require('../services/cacheService');
+      await Promise.all([
+        cacheService.del(`auth:employer:${employer._id}`, `employer:me:${employer._id}`),
+        cacheService.delByPrefix('jobs:public:'),
+        cacheService.delByPrefix(`employer:apps:${employer._id}`),
+        cacheService.delByPrefix(`employer:candidates_dir:${employer._id}`),
+        cacheService.delByPrefix('admin:'),
+      ]);
+    } catch (_) {}
 
     res.json({
       success: true,
@@ -663,6 +713,16 @@ exports.updateEmployeeVideoApproval = async (req, res) => {
       triggerLiveCandidateSync();
     } catch (_) {}
 
+    try {
+      const cacheService = require('../services/cacheService');
+      await Promise.all([
+        cacheService.del(`employee:profile:${employee._id}`, `auth:employee:${employee._id}`),
+        cacheService.delByPrefix('employer:candidates_dir:'),
+        cacheService.delByPrefix('employer:apps:'),
+        cacheService.delByPrefix('admin:'),
+      ]);
+    } catch (_) {}
+
     return res.status(200).json({
       success: true,
       message: approved ? 'Candidate video approved & made visible to employers' : 'Candidate video hidden from employers',
@@ -686,10 +746,19 @@ exports.updateEmployeeVideoApproval = async (req, res) => {
 // @access  Public / Admin
 exports.getSiteSettings = async (req, res) => {
   try {
-    let settings = await SiteSettings.findOne();
-    if (!settings) {
-      settings = await SiteSettings.create({ hidePostedByCardGlobally: false });
-    }
+    const cacheService = require('../services/cacheService');
+    const settings = await cacheService.getOrSet(
+      'site:settings',
+      async () => {
+        let doc = await SiteSettings.findOne().lean();
+        if (!doc) {
+          const created = await SiteSettings.create({ hidePostedByCardGlobally: false });
+          doc = created.toObject ? created.toObject() : created;
+        }
+        return doc;
+      },
+      { ttlSeconds: 300, l1TtlSeconds: 60 }
+    );
     res.json({
       success: true,
       data: settings
@@ -750,10 +819,17 @@ exports.updateSiteSettings = async (req, res) => {
 
     await settings.save();
 
-    // Invalidate public SEO cache
+    // Invalidate public SEO, site settings, homepage & job caches
     try {
       const { invalidateSeoCache } = require('../services/seoService');
       invalidateSeoCache();
+      const cacheService = require('../services/cacheService');
+      await Promise.all([
+        cacheService.del('site:settings', 'homepage:config'),
+        cacheService.delByPrefix('auth:employer:'),
+        cacheService.delByPrefix('employer:quota:'),
+        cacheService.delByPrefix('jobs:public:'),
+      ]);
     } catch (_) {}
 
     // Trigger live employer sync
@@ -851,83 +927,92 @@ exports.syncEmployersSheetAdmin = async (req, res) => {
 // @access  Admin
 exports.getAllJobsAdmin = async (req, res) => {
   try {
+    const cacheService = require('../services/cacheService');
     const { status } = req.query;
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-    let query = {};
-    if (status && status !== 'All') {
-      if (status === 'Closed') {
-        query.status = 'Closed';
-      } else if (status === 'Active' || status === 'Unverified') {
-        query.status = 'Active';
-      }
-    }
-    if (search) {
-      const searchRegex = new RegExp(escapeRegex(search), 'i');
-      query.$or = [
-        { title: searchRegex },
-        { company: searchRegex },
-        { location: searchRegex }
-      ];
-    }
-    const jobs = await Job.find(query)
-      .populate('employerId', 'fullName companyName email mobile phone countryCode location isConsultant verification isVerified')
-      .sort({ createdAt: -1 })
-      .lean();
+    const cacheKey = `admin:jobs:${JSON.stringify({ status, search })}`;
 
-    // Attach application counts and shareable links stats
-    const jobIds = jobs.map(j => j._id);
-    const applications = await Application.find({ jobId: { $in: jobIds } }).lean();
-    const appCountMap = {};
-    const linkStatsMap = {};
-    applications.forEach(a => {
-      const idStr = String(a.jobId);
-      appCountMap[idStr] = (appCountMap[idStr] || 0) + 1;
+    const enrichedJobs = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const query = {};
+        if (status && status !== 'All') {
+          if (status === 'Closed') {
+            query.status = 'Closed';
+          } else if (status === 'Active' || status === 'Unverified') {
+            query.status = 'Active';
+          }
+        }
+        if (search) {
+          const searchRegex = new RegExp(escapeRegex(search), 'i');
+          query.$or = [
+            { title: searchRegex },
+            { company: searchRegex },
+            { location: searchRegex }
+          ];
+        }
+        const jobs = await Job.find(query)
+          .populate('employerId', 'fullName companyName email mobile phone countryCode location isConsultant verification isVerified')
+          .sort({ createdAt: -1 })
+          .lean();
 
-      const src = String(a.sourceLink || a.utmSource || '01').trim();
-      if (!linkStatsMap[idStr]) linkStatsMap[idStr] = {};
-      linkStatsMap[idStr][src] = (linkStatsMap[idStr][src] || 0) + 1;
-    });
+        const jobIds = jobs.map(j => j._id);
+        const applications = await Application.find({ jobId: { $in: jobIds } }).select('jobId sourceLink utmSource').lean();
+        const appCountMap = {};
+        const linkStatsMap = {};
+        applications.forEach(a => {
+          const idStr = String(a.jobId);
+          appCountMap[idStr] = (appCountMap[idStr] || 0) + 1;
 
-    let enrichedJobs = jobs.map(j => {
-      const idStr = String(j._id);
-      const linkStats = linkStatsMap[idStr] || {};
+          const src = String(a.sourceLink || a.utmSource || '01').trim();
+          if (!linkStatsMap[idStr]) linkStatsMap[idStr] = {};
+          linkStatsMap[idStr][src] = (linkStatsMap[idStr][src] || 0) + 1;
+        });
 
-      let shareLinks = Array.isArray(j.shareLinks) && j.shareLinks.length > 0
-        ? j.shareLinks
-        : [{ linkId: '01', name: '01', createdAt: j.createdAt || new Date() }];
+        let list = jobs.map(j => {
+          const idStr = String(j._id);
+          const linkStats = linkStatsMap[idStr] || {};
 
-      const enrichedLinks = shareLinks.map(l => {
-        const code = l.name || l.linkId || '01';
-        return {
-          ...l,
-          applicationsCount: linkStats[code] || linkStats[l.linkId] || 0
-        };
-      });
+          const shareLinks = Array.isArray(j.shareLinks) && j.shareLinks.length > 0
+            ? j.shareLinks
+            : [{ linkId: '01', name: '01', createdAt: j.createdAt || new Date() }];
 
-      const isEmployerVerified = Boolean(
-        j.employerId && (
-          j.employerId.verification?.status === 'verified' ||
-          j.employerId.isVerified === true
-        )
-      );
-      const effectiveStatus = j.status === 'Closed' ? 'Closed' : (isEmployerVerified ? 'Active' : 'Unverified');
+          const enrichedLinks = shareLinks.map(l => {
+            const code = l.name || l.linkId || '01';
+            return {
+              ...l,
+              applicationsCount: linkStats[code] || linkStats[l.linkId] || 0
+            };
+          });
 
-      return {
-        ...j,
-        id: j._id,
-        isEmployerVerified,
-        effectiveStatus,
-        applicationsCount: appCountMap[idStr] || 0,
-        shareLinks: enrichedLinks,
-        linkStats: linkStats
-      };
-    });
+          const isEmployerVerified = Boolean(
+            j.employerId && (
+              j.employerId.verification?.status === 'verified' ||
+              j.employerId.isVerified === true
+            )
+          );
+          const effectiveStatus = j.status === 'Closed' ? 'Closed' : (isEmployerVerified ? 'Active' : 'Unverified');
 
-    if (status === 'Active') {
-      enrichedJobs = enrichedJobs.filter(j => j.effectiveStatus === 'Active');
-    } else if (status === 'Unverified') {
-      enrichedJobs = enrichedJobs.filter(j => j.effectiveStatus === 'Unverified');
-    }
+          return {
+            ...j,
+            id: j._id,
+            isEmployerVerified,
+            effectiveStatus,
+            applicationsCount: appCountMap[idStr] || 0,
+            shareLinks: enrichedLinks,
+            linkStats: linkStats
+          };
+        });
+
+        if (status === 'Active') {
+          list = list.filter(j => j.effectiveStatus === 'Active');
+        } else if (status === 'Unverified') {
+          list = list.filter(j => j.effectiveStatus === 'Unverified');
+        }
+        return list;
+      },
+      { ttlSeconds: 30, l1TtlSeconds: 10 }
+    );
 
     res.json({ success: true, count: enrichedJobs.length, data: enrichedJobs });
   } catch (error) {
@@ -941,31 +1026,41 @@ exports.getAllJobsAdmin = async (req, res) => {
 // @access  Admin
 exports.getAllApplicationsAdmin = async (req, res) => {
   try {
+    const cacheService = require('../services/cacheService');
     const { status, search } = req.query;
-    let query = {};
-    if (status && status !== 'All') {
-      query.status = status;
-    }
-    const applications = await Application.find(query)
-      .populate('jobId', 'title company location status salary jobType')
-      .populate('employeeId', 'name email mobile designation location totalExperience professionalDetails resumeUrl avatar')
-      .populate('employerId', 'companyName fullName email mobile')
-      .sort({ createdAt: -1 })
-    // Only keep applications linked to existing valid jobs
-    const validApplications = applications.filter(a => a.jobId && a.jobId._id);
+    const cacheKey = `admin:apps:${JSON.stringify({ status, search })}`;
 
-    let filtered = validApplications;
-    if (search) {
-      const s = search.toLowerCase();
-      filtered = applications.filter(a => 
-        (a.employeeId?.name && a.employeeId.name.toLowerCase().includes(s)) ||
-        (a.employeeId?.email && a.employeeId.email.toLowerCase().includes(s)) ||
-        (a.employeeId?.mobile && a.employeeId.mobile.toLowerCase().includes(s)) ||
-        (a.jobId?.title && a.jobId.title.toLowerCase().includes(s)) ||
-        (a.employerId?.companyName && a.employerId.companyName.toLowerCase().includes(s)) ||
-        (a.applicationNumber && String(a.applicationNumber).includes(s))
-      );
-    }
+    const filtered = await cacheService.getOrSet(
+      cacheKey,
+      async () => {
+        const query = {};
+        if (status && status !== 'All') {
+          query.status = status;
+        }
+        const applications = await Application.find(query)
+          .populate('jobId', 'title company location status salary jobType')
+          .populate('employeeId', 'name email mobile designation location totalExperience professionalDetails resumeUrl avatar')
+          .populate('employerId', 'companyName fullName email mobile')
+          .sort({ createdAt: -1 })
+          .lean();
+
+        const validApplications = applications.filter(a => a.jobId && a.jobId._id);
+
+        if (search) {
+          const s = search.toLowerCase();
+          return applications.filter(a =>
+            (a.employeeId?.name && a.employeeId.name.toLowerCase().includes(s)) ||
+            (a.employeeId?.email && a.employeeId.email.toLowerCase().includes(s)) ||
+            (a.employeeId?.mobile && a.employeeId.mobile.toLowerCase().includes(s)) ||
+            (a.jobId?.title && a.jobId.title.toLowerCase().includes(s)) ||
+            (a.employerId?.companyName && a.employerId.companyName.toLowerCase().includes(s)) ||
+            (a.applicationNumber && String(a.applicationNumber).includes(s))
+          );
+        }
+        return validApplications;
+      },
+      { ttlSeconds: 30, l1TtlSeconds: 10 }
+    );
 
     res.json({ success: true, count: filtered.length, data: filtered });
   } catch (error) {

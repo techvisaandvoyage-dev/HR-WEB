@@ -382,6 +382,8 @@ export default function SupportWidget() {
   const prevMsgCountRef = useRef(0);
   const prevSelectedReqIdRef = useRef(null);
   const selectedRequestIdRef = useRef(selectedRequestId);
+  const quickRepliesLastAtRef = useRef(0);
+  const userRequestsLastRef = useRef({ key: '', ts: 0, inFlight: false });
   useEffect(() => {
     selectedRequestIdRef.current = selectedRequestId;
   }, [selectedRequestId]);
@@ -408,13 +410,18 @@ export default function SupportWidget() {
   }, []);
 
   const fetchQuickReplies = useCallback(async () => {
+    const now = Date.now();
+    if (now - quickRepliesLastAtRef.current < 60000) return;
+    quickRepliesLastAtRef.current = now;
     try {
       const res = await fetch(`${API_URL}/api/support/quick-replies`);
       const data = await res.json();
       if (data.success && Array.isArray(data.data) && data.data.length > 0) {
         setQuickRepliesList(data.data);
       }
-    } catch (_) {}
+    } catch (_) {
+      quickRepliesLastAtRef.current = 0;
+    }
   }, []);
 
   const fetchRequestDetails = useCallback(async (reqId, isSilent = false) => {
@@ -446,85 +453,80 @@ export default function SupportWidget() {
     }
   }, []);
 
-  const fetchUserRequests = useCallback(async () => {
+  const fetchUserRequests = useCallback(async (force = false) => {
+    const activeToken = authData.isLoggedIn ? authData.token : null;
+    // Build query string first so rapid duplicate calls with the same params can be skipped
+    let storedIds = [];
+    try {
+      storedIds = JSON.parse(localStorage.getItem('sahijob_support_request_ids') || '[]');
+    } catch (_) {}
+    try {
+      const active = JSON.parse(localStorage.getItem('sahijob_active_support_request') || 'null');
+      if (active?.id && !storedIds.includes(active.id)) storedIds.unshift(active.id);
+    } catch (_) {}
+    if (activeRequest?.id && !storedIds.includes(activeRequest.id)) storedIds.unshift(activeRequest.id);
+    if (selectedRequestId && !storedIds.includes(selectedRequestId)) storedIds.unshift(selectedRequestId);
+    try {
+      if (storedIds.length > 0) {
+        localStorage.setItem('sahijob_support_request_ids', JSON.stringify([...new Set(storedIds)]));
+      }
+    } catch (_) {}
+
+    let emailParam = authData.email;
+    if (!emailParam) {
+      try {
+        const emp = JSON.parse(localStorage.getItem('employerInfo') || '{}');
+        if (emp.email) emailParam = emp.email;
+      } catch (_) {}
+    }
+    if (!emailParam) {
+      try {
+        const prof = JSON.parse(localStorage.getItem('userProfile') || '{}');
+        if (prof.email) emailParam = prof.email;
+      } catch (_) {}
+    }
+    if (!emailParam) {
+      try {
+        const active = JSON.parse(localStorage.getItem('sahijob_active_support_request') || '{}');
+        if (active.email) emailParam = active.email;
+      } catch (_) {}
+    }
+    if (!emailParam) {
+      emailParam = contactForm.email || '';
+    }
+
+    let phoneParam = authData.phone || loggedInPhoneInput || '';
+    if (!phoneParam) {
+      try {
+        const emp = JSON.parse(localStorage.getItem('employerInfo') || '{}');
+        if (emp.mobile || emp.phone) phoneParam = (emp.mobile || emp.phone).toString();
+      } catch (_) {}
+    }
+    if (!phoneParam) {
+      try {
+        const prof = JSON.parse(localStorage.getItem('userProfile') || '{}');
+        if (prof.mobile || prof.phone) phoneParam = (prof.mobile || prof.phone).toString();
+      } catch (_) {}
+    }
+
+    const queryParts = [];
+    if (emailParam) queryParts.push(`email=${encodeURIComponent(emailParam.trim().toLowerCase())}`);
+    if (phoneParam) queryParts.push(`phone=${encodeURIComponent(phoneParam.replace(/\D/g, '').slice(-10))}`);
+    if (storedIds.length > 0) queryParts.push(`ids=${encodeURIComponent(storedIds.join(','))}`);
+
+    const reqKey = `${activeToken ? 'auth' : 'anon'}:${queryParts.join('&')}`;
+    const now = Date.now();
+    if (!force && (userRequestsLastRef.current.inFlight || (userRequestsLastRef.current.key === reqKey && now - userRequestsLastRef.current.ts < 3000))) {
+      return;
+    }
+    userRequestsLastRef.current = { key: reqKey, ts: now, inFlight: true };
+
     setLoadingUserRequests(true);
     try {
-      let storedIds = [];
-      try {
-        storedIds = JSON.parse(localStorage.getItem('sahijob_support_request_ids') || '[]');
-      } catch (_) {}
-
-      // Include active request ID or selected request ID if available
-      try {
-        const active = JSON.parse(localStorage.getItem('sahijob_active_support_request') || 'null');
-        if (active?.id && !storedIds.includes(active.id)) {
-          storedIds.unshift(active.id);
-        }
-      } catch (_) {}
-
-      if (activeRequest?.id && !storedIds.includes(activeRequest.id)) {
-        storedIds.unshift(activeRequest.id);
-      }
-      if (selectedRequestId && !storedIds.includes(selectedRequestId)) {
-        storedIds.unshift(selectedRequestId);
-      }
-
-      // Sync unique IDs back to localStorage
-      try {
-        if (storedIds.length > 0) {
-          localStorage.setItem('sahijob_support_request_ids', JSON.stringify([...new Set(storedIds)]));
-        }
-      } catch (_) {}
-
-      const activeToken = authData.isLoggedIn ? authData.token : null;
       const headers = {};
       if (activeToken) {
         headers['Authorization'] = `Bearer ${activeToken}`;
       }
-
-      // Robust email extraction across all possible storage places
-      let emailParam = authData.email;
-      if (!emailParam) {
-        try {
-          const emp = JSON.parse(localStorage.getItem('employerInfo') || '{}');
-          if (emp.email) emailParam = emp.email;
-        } catch (_) {}
-      }
-      if (!emailParam) {
-        try {
-          const prof = JSON.parse(localStorage.getItem('userProfile') || '{}');
-          if (prof.email) emailParam = prof.email;
-        } catch (_) {}
-      }
-      if (!emailParam) {
-        try {
-          const active = JSON.parse(localStorage.getItem('sahijob_active_support_request') || '{}');
-          if (active.email) emailParam = active.email;
-        } catch (_) {}
-      }
-      if (!emailParam) {
-        emailParam = contactForm.email || '';
-      }
-
-      // Robust phone extraction
-      let phoneParam = authData.phone || loggedInPhoneInput || '';
-      if (!phoneParam) {
-        try {
-          const emp = JSON.parse(localStorage.getItem('employerInfo') || '{}');
-          if (emp.mobile || emp.phone) phoneParam = (emp.mobile || emp.phone).toString();
-        } catch (_) {}
-      }
-      if (!phoneParam) {
-        try {
-          const prof = JSON.parse(localStorage.getItem('userProfile') || '{}');
-          if (prof.mobile || prof.phone) phoneParam = (prof.mobile || prof.phone).toString();
-        } catch (_) {}
-      }
-
-      const queryParts = [];
-      if (emailParam) queryParts.push(`email=${encodeURIComponent(emailParam.trim().toLowerCase())}`);
-      if (phoneParam) queryParts.push(`phone=${encodeURIComponent(phoneParam.replace(/\D/g, '').slice(-10))}`);
-      if (storedIds.length > 0) queryParts.push(`ids=${encodeURIComponent(storedIds.join(','))}`);
 
       const res = await fetch(`${API_URL}/api/support/my-requests?${queryParts.join('&')}`, { headers });
       const json = await res.json();
@@ -550,6 +552,8 @@ export default function SupportWidget() {
     } catch (err) {
       console.warn('Error fetching user requests:', err);
     } finally {
+      userRequestsLastRef.current.inFlight = false;
+      userRequestsLastRef.current.ts = Date.now();
       setLoadingUserRequests(false);
     }
   }, [authData.isLoggedIn, authData.token, authData.email, authData.phone, contactForm.email, loggedInPhoneInput, activeRequest?.id, selectedRequestId]);
@@ -577,7 +581,7 @@ export default function SupportWidget() {
     }, 20000);
 
     const handleGlobalSupportMessage = () => {
-      fetchUserRequests();
+      fetchUserRequests(true);
     };
 
     const handleSupportMessageRead = (payload) => {

@@ -1,6 +1,7 @@
 const Message = require('../../models/Message');
 const Application = require('../../models/Application');
 const { getIO } = require('../../socket');
+const cacheService = require('../../services/cacheService');
 
 // @desc    Get total unread message count for employee
 // @route   GET /api/employee/messages/unread-count
@@ -8,11 +9,15 @@ const { getIO } = require('../../socket');
 exports.getUnreadCount = async (req, res) => {
   try {
     const employeeId = req.employee.id;
-    const count = await Message.countDocuments({ 
-      employeeId, 
-      senderModel: 'Employer', 
-      isRead: false 
-    });
+    const count = await cacheService.getOrSet(
+      `employee:unread:${employeeId}`,
+      async () => Message.countDocuments({
+        employeeId,
+        senderModel: 'Employer',
+        isRead: false
+      }),
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
     res.status(200).json({ success: true, count });
   } catch (error) {
     console.error(error);
@@ -27,46 +32,64 @@ exports.getConversations = async (req, res) => {
   try {
     const employeeId = req.employee.id;
 
-    // 1. Get all applications for this employee
-    const applications = await Application.find({ employeeId })
-      .populate('employerId', 'companyName')
-      .populate('jobId', 'title location jobType salary companyLogo details')
-      .sort({ appliedDate: -1 });
+    const conversations = await cacheService.getOrSet(
+      `employee:convs:${employeeId}`,
+      async () => {
+        // 1. Get all applications for this employee
+        const applications = await Application.find({ employeeId })
+          .populate('employerId', 'companyName')
+          .populate('jobId', 'title location jobType salary companyLogo details')
+          .sort({ appliedDate: -1 })
+          .lean();
 
-    const conversations = [];
+        if (applications.length === 0) return [];
 
-    // 2. For each application, get the latest message and unread count
-    for (let app of applications) {
-      const messages = await Message.find({ applicationId: app._id }).sort({ createdAt: -1 });
-      
-      // Only include conversations where the employer has initiated the chat
-      if (messages.length === 0) continue;
+        const appIds = applications.map(a => a._id);
+        const allMessages = await Message.find({ applicationId: { $in: appIds } })
+          .sort({ createdAt: -1 })
+          .lean();
 
-      let lastMessage = messages[0].content;
-      let lastMessageTime = messages[0].createdAt;
-      let unreadCount = messages.filter(m => m.senderModel === 'Employer' && !m.isRead).length;
+        const msgsByApp = new Map();
+        for (const m of allMessages) {
+          const key = String(m.applicationId);
+          if (!msgsByApp.has(key)) msgsByApp.set(key, []);
+          msgsByApp.get(key).push(m);
+        }
 
-      conversations.push({
-        applicationId: app._id,
-        jobId: app.jobId?._id || null,
-        companyName: app.employerId?.companyName || 'Unknown Company',
-        jobTitle: app.jobId?.title || 'Unknown Job',
-        location: app.jobId?.location || '',
-        jobType: app.jobId?.jobType || [],
-        salary: app.jobId?.salary || '',
-        companyLogo: app.jobId?.companyLogo || '',
-        jobDetails: app.jobId?.details || {},
-        isBlocked: app.isBlocked || false,
-        blockedBy: app.blockedBy || null,
-        blockedAt: app.blockedAt || null,
-        lastMessage,
-        lastMessageTime,
-        unreadCount
-      });
-    }
+        const list = [];
+        for (const app of applications) {
+          const messages = msgsByApp.get(String(app._id)) || [];
+          // Only include conversations where the employer has initiated the chat
+          if (messages.length === 0) continue;
 
-    // Sort by last message time
-    conversations.sort((a, b) => b.lastMessageTime - a.lastMessageTime);
+          const lastMessage = messages[0].content;
+          const lastMessageTime = messages[0].createdAt;
+          const unreadCount = messages.filter(m => m.senderModel === 'Employer' && !m.isRead).length;
+
+          list.push({
+            applicationId: app._id,
+            jobId: app.jobId?._id || null,
+            companyName: app.employerId?.companyName || 'Unknown Company',
+            jobTitle: app.jobId?.title || 'Unknown Job',
+            location: app.jobId?.location || '',
+            jobType: app.jobId?.jobType || [],
+            salary: app.jobId?.salary || '',
+            companyLogo: app.jobId?.companyLogo || '',
+            jobDetails: app.jobId?.details || {},
+            isBlocked: app.isBlocked || false,
+            blockedBy: app.blockedBy || null,
+            blockedAt: app.blockedAt || null,
+            lastMessage,
+            lastMessageTime,
+            unreadCount
+          });
+        }
+
+        list.sort((a, b) => new Date(b.lastMessageTime) - new Date(a.lastMessageTime));
+        return list;
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
 
     res.status(200).json({
       success: true,
@@ -85,38 +108,65 @@ exports.getMessages = async (req, res) => {
   try {
     const employeeId = req.employee.id;
     const applicationId = req.params.applicationId;
+    const msgCacheKey = `employee:msgs:${employeeId}:${applicationId}`;
 
-    const application = await Application.findOne({ _id: applicationId, employeeId })
-      .populate('jobId', 'title location jobType salary companyLogo details description requirements')
-      .populate('employerId', 'companyName companyLogo');
-    if (!application) {
+    const cachedPayload = await cacheService.getOrSet(
+      msgCacheKey,
+      async () => {
+        const application = await Application.findOne({ _id: applicationId, employeeId })
+          .populate('jobId', 'title location jobType salary companyLogo details description requirements')
+          .populate('employerId', 'companyName companyLogo')
+          .lean();
+        if (!application) return null;
+
+        const messages = await Message.find({
+          employeeId,
+          applicationId
+        }).sort({ createdAt: 1 }).lean();
+
+        return { application, messages };
+      },
+      { ttlSeconds: 120, l1TtlSeconds: 120 }
+    );
+
+    if (!cachedPayload) {
       return res.status(404).json({ success: false, message: 'Application not found' });
     }
 
-    const messages = await Message.find({
-      employeeId,
-      applicationId
-    }).sort({ createdAt: 1 }); // Oldest first for chat history
+    const { application, messages } = cachedPayload;
+    const hasUnread = messages.some(m => m.senderModel === 'Employer' && !m.isRead);
 
-    // Mark messages from employer as read
-    const updateResult = await Message.updateMany(
-      { employeeId, applicationId, senderModel: 'Employer', isRead: false },
-      { $set: { isRead: true } }
-    );
+    if (hasUnread) {
+      const updateResult = await Message.updateMany(
+        { employeeId, applicationId, senderModel: 'Employer', isRead: false },
+        { $set: { isRead: true } }
+      );
 
-    if (updateResult.modifiedCount > 0) {
-      const io = getIO();
-      if (io) {
-        io.to(`chat_${applicationId}`).emit('messages_marked_read', {
-          applicationId,
-          readBy: 'Employee'
+      if (updateResult.modifiedCount > 0) {
+        messages.forEach(m => {
+          if (m.senderModel === 'Employer') m.isRead = true;
         });
-        io.emit('messages_marked_read', {
-          applicationId,
-          readBy: 'Employee',
-          employeeId,
-          employerId: application.employerId
-        });
+        await Promise.all([
+          cacheService.del(
+            `employee:unread:${employeeId}`,
+            `employee:convs:${employeeId}`,
+            msgCacheKey,
+            `employer:msgs:${application.employerId?._id || application.employerId}:${applicationId}`
+          ),
+        ]);
+        const io = getIO();
+        if (io) {
+          io.to(`chat_${applicationId}`).emit('messages_marked_read', {
+            applicationId,
+            readBy: 'Employee'
+          });
+          io.emit('messages_marked_read', {
+            applicationId,
+            readBy: 'Employee',
+            employeeId,
+            employerId: application.employerId
+          });
+        }
       }
     }
 
@@ -173,6 +223,14 @@ exports.sendMessage = async (req, res) => {
       senderModel: 'Employee',
       content
     });
+
+    await cacheService.del(
+      `employee:convs:${employeeId}`,
+      `employee:msgs:${employeeId}:${applicationId}`,
+      `employer:unread:${application.employerId}`,
+      `employer:convs:${application.employerId}`,
+      `employer:msgs:${application.employerId}:${applicationId}`
+    );
 
     // Broadcast via socket.io
     const io = getIO();
@@ -232,6 +290,12 @@ exports.toggleBlock = async (req, res) => {
     }
 
     await application.save();
+    await cacheService.del(
+      `employee:convs:${employeeId}`,
+      `employee:msgs:${employeeId}:${applicationId}`,
+      `employer:convs:${application.employerId}`,
+      `employer:msgs:${application.employerId}:${applicationId}`
+    );
 
     const io = getIO();
     if (io) {

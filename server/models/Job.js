@@ -76,6 +76,9 @@ const JobSchema = new mongoose.Schema({
   }
 }, { timestamps: true });
 
+JobSchema.index({ employerId: 1, createdAt: -1 });
+JobSchema.index({ status: 1, createdAt: -1 });
+
 // Automatically trigger live Google Sheet sync on Job create/update
 JobSchema.post('save', function () {
   try {

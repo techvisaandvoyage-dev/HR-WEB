@@ -1,16 +1,6 @@
 const Institution = require('../models/Institution');
 const worldCollegesService = require('./worldCollegesService');
-
-// In-memory cache for ultra-fast query responses (3 min TTL)
-const queryCache = new Map();
-const CACHE_TTL_MS = 3 * 60 * 1000;
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [k, v] of queryCache.entries()) {
-    if (now - v.timestamp > CACHE_TTL_MS) queryCache.delete(k);
-  }
-}, 5 * 60 * 1000);
+const cacheService = require('./cacheService');
 
 // Stop words ignored during acronym generation
 const STOP_WORDS = new Set([
@@ -1058,10 +1048,10 @@ const searchMasterInstitutions = async (params = {}) => {
   const rawQ = (q || '').trim();
   const normalizedQ = normalizeText(rawQ);
 
-  const cacheKey = `search:${normalizedQ}:${country}:${state}:${city}:${type}:${limit}:${cursor}`;
-  const cached = queryCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
-    return cached.data;
+  const cacheKey = `lookup:institution:search:${normalizedQ}:${country}:${state}:${city}:${type}:${limit}:${cursor}`;
+  const cached = await cacheService.get(cacheKey, { l1TtlSeconds: 300 });
+  if (cached) {
+    return cached;
   }
 
   const queryTokens = normalizedQ.split(/\s+/).filter(Boolean);
@@ -1310,7 +1300,7 @@ const searchMasterInstitutions = async (params = {}) => {
     }
   };
 
-  queryCache.set(cacheKey, { timestamp: Date.now(), data: result });
+  await cacheService.set(cacheKey, result, 1800, 300);
   return result;
 };
 
@@ -1319,23 +1309,29 @@ const searchMasterInstitutions = async (params = {}) => {
  */
 const getInstitutionById = async (id) => {
   if (!id) return null;
-  // 1. Try local MongoDB
-  const item = await Institution.findOne({
-    $or: [{ id: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null }]
-  }).lean();
-  if (item) return item;
+  return cacheService.getOrSet(
+    `lookup:institution:id:${id}`,
+    async () => {
+      // 1. Try local MongoDB
+      const item = await Institution.findOne({
+        $or: [{ id: id }, { _id: id.match(/^[0-9a-fA-F]{24}$/) ? id : null }]
+      }).lean();
+      if (item) return item;
 
-  // 2. Try Premier Institutions
-  const premier = PREMIER_INSTITUTIONS.find(p => p.id === id);
-  if (premier) return premier;
+      // 2. Try Premier Institutions
+      const premier = PREMIER_INSTITUTIONS.find(p => p.id === id);
+      if (premier) return premier;
 
-  // 3. Try World Colleges Dataset
-  try {
-    const wcuItem = worldCollegesService.getWorldCollegeById(id);
-    if (wcuItem) return wcuItem;
-  } catch (_) {}
+      // 3. Try World Colleges Dataset
+      try {
+        const wcuItem = worldCollegesService.getWorldCollegeById(id);
+        if (wcuItem) return wcuItem;
+      } catch (_) {}
 
-  return null;
+      return null;
+    },
+    { ttlSeconds: 3600, l1TtlSeconds: 600 }
+  );
 };
 
 module.exports = {

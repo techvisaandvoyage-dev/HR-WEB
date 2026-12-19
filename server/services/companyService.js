@@ -1,5 +1,4 @@
-const queryCache = new Map();
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const cacheService = require('./cacheService');
 
 // Curated top global and Indian companies for instantaneous search
 const TOP_COMPANIES = [
@@ -146,61 +145,57 @@ const searchMasterCompanies = async (query = '', limit = 20) => {
     };
   }
 
-  const cacheKey = `company:${cleanQ.toLowerCase()}:${numLimit}`;
-  if (queryCache.has(cacheKey)) {
-    const cached = queryCache.get(cacheKey);
-    if (Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      return cached.data;
-    }
-  }
+  const cacheKey = `lookup:company:${cleanQ.toLowerCase()}:${numLimit}`;
+  return cacheService.getOrSet(
+    cacheKey,
+    async () => {
+      // Filter local fast list
+      const lowerQ = cleanQ.toLowerCase();
+      const localMatches = TOP_COMPANIES.filter(c =>
+        c.name.toLowerCase().includes(lowerQ)
+      );
 
-  // Filter local fast list
-  const lowerQ = cleanQ.toLowerCase();
-  const localMatches = TOP_COMPANIES.filter(c => 
-    c.name.toLowerCase().includes(lowerQ)
+      // Parallel fetch from external APIs
+      const [openCorpList, clearbitList, wikiList] = await Promise.all([
+        fetchOpenCorporates(cleanQ),
+        fetchClearbit(cleanQ),
+        fetchWikidataCompanies(cleanQ)
+      ]);
+
+      const combined = [...localMatches, ...openCorpList, ...clearbitList, ...wikiList];
+
+      // Deduplicate by clean company name
+      const seen = new Set();
+      const formatted = [];
+
+      for (const item of combined) {
+        const key = (item.name || '').toLowerCase().trim();
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          formatted.push({
+            name: item.name,
+            jurisdiction: item.jurisdiction || '',
+            domain: item.domain || '',
+            logo: item.logo || '',
+            opencorporatesUrl: item.opencorporatesUrl || '',
+            description: item.description || item.industry || ''
+          });
+          if (formatted.length >= numLimit) break;
+        }
+      }
+
+      // If no results from APIs, return the query as a valid option
+      if (formatted.length === 0) {
+        formatted.push({ name: cleanQ, jurisdiction: '', domain: '', logo: '' });
+      }
+
+      return {
+        success: true,
+        data: formatted
+      };
+    },
+    { ttlSeconds: 3600, l1TtlSeconds: 600 }
   );
-
-  // Parallel fetch from external APIs
-  const [openCorpList, clearbitList, wikiList] = await Promise.all([
-    fetchOpenCorporates(cleanQ),
-    fetchClearbit(cleanQ),
-    fetchWikidataCompanies(cleanQ)
-  ]);
-
-  const combined = [...localMatches, ...openCorpList, ...clearbitList, ...wikiList];
-
-  // Deduplicate by clean company name
-  const seen = new Set();
-  const formatted = [];
-
-  for (const item of combined) {
-    const key = (item.name || '').toLowerCase().trim();
-    if (key && !seen.has(key)) {
-      seen.add(key);
-      formatted.push({
-        name: item.name,
-        jurisdiction: item.jurisdiction || '',
-        domain: item.domain || '',
-        logo: item.logo || '',
-        opencorporatesUrl: item.opencorporatesUrl || '',
-        description: item.description || item.industry || ''
-      });
-      if (formatted.length >= numLimit) break;
-    }
-  }
-
-  // If no results from APIs, return the query as a valid option
-  if (formatted.length === 0) {
-    formatted.push({ name: cleanQ, jurisdiction: '', domain: '', logo: '' });
-  }
-
-  const result = {
-    success: true,
-    data: formatted
-  };
-
-  queryCache.set(cacheKey, { timestamp: Date.now(), data: result });
-  return result;
 };
 
 module.exports = {
